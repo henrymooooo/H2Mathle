@@ -627,3 +627,57 @@ test("H2Snapshot pure helpers: buildSnapshotHtml, findContentBounds, computeSafe
   assert.equal(H2Snapshot.buildFilename(fullQ, 0), "RI-2025-P1-Q1.png");
   assert.equal(H2Snapshot.buildFilename(multiQ, 1), "ACJC-2025-P1-Q6-part-b.png");
 });
+
+test("trig/log powers and unparenthesized function arguments in H2Grader", () => {
+  const miQ3 = H2_QUESTIONS.find(q => q.id === "MI-2025-P1-Q3");
+  assert.ok(miQ3, "MI-2025-P1-Q3 should exist");
+  const miQ3c = miQ3.parts.find(p => p.label === "(c)");
+  assert.equal(H2Grader.gradeSingleInput(miQ3c, "-ln(1 + cos^(2)x) + c").ok, true);
+  assert.equal(H2Grader.gradeSingleInput(miQ3c, "-ln(1 + cos^2 x) + c").ok, true);
+  assert.equal(H2Grader.gradeSingleInput(miQ3c, "-ln|1 + cos^2 x| + c").ok, true);
+
+  const env = { x: 0.7, a: 2.5 };
+  approx(H2Grader.evalComplex("cos^2(x)", env).re, Math.cos(0.7) ** 2, 1e-12, "cos^2(x)");
+  approx(H2Grader.evalComplex("cos^2 3x", env).re, Math.cos(2.1) ** 2, 1e-12, "cos^2 3x");
+  approx(H2Grader.evalComplex("sin^2 3x + tan^2 3x", env).re, Math.sin(2.1) ** 2 + Math.tan(2.1) ** 2, 1e-12, "sin^2 3x + tan^2 3x");
+  approx(H2Grader.evalComplex("sec^2 3x", env).re, 1 / (Math.cos(2.1) ** 2), 1e-12, "sec^2 3x");
+  approx(H2Grader.evalComplex("cosec^2 2x", env).re, 1 / (Math.sin(1.4) ** 2), 1e-12, "cosec^2 2x");
+  approx(H2Grader.evalComplex("ln^2 x", { x: 2 }).re, Math.log(2) ** 2, 1e-12, "ln^2 x");
+  approx(H2Grader.evalComplex("cos^(2)(x)sin^(2)(x)", env).re, (Math.cos(0.7) ** 2) * (Math.sin(0.7) ** 2), 1e-12, "cos^(2)(x)sin^(2)(x)");
+  approx(H2Grader.evalComplex("cos^2 x^3", env).re, Math.cos(0.7 ** 3) ** 2, 1e-12, "cos^2 x^3");
+  approx(H2Grader.evalComplex("1/cos^2 x", env).re, 1 / (Math.cos(0.7) ** 2), 1e-12, "1/cos^2 x");
+  approx(H2Grader.evalComplex("-cos^2 x", env).re, -(Math.cos(0.7) ** 2), 1e-12, "-cos^2 x");
+  approx(H2Grader.evalComplex("cos(x)^2", env).re, Math.cos(0.7) ** 2, 1e-12, "cos(x)^2");
+  approx(H2Grader.evalComplex("(cos x)^2", env).re, Math.cos(0.7) ** 2, 1e-12, "(cos x)^2");
+
+  approx(H2Grader.evalComplex("sin^-1 x", env).re, Math.asin(0.7), 1e-12, "sin^-1 x");
+  approx(H2Grader.evalComplex("sin^(-1) x", env).re, Math.asin(0.7), 1e-12, "sin^(-1) x");
+  approx(H2Grader.evalComplex("tan^-1 x", env).re, Math.atan(0.7), 1e-12, "tan^-1 x");
+  approx(H2Grader.evalComplex("2sin^-1(x/2)", env).re, 2 * Math.asin(0.35), 1e-12, "2sin^-1(x/2)");
+
+  approx(H2Grader.evalComplex("sin 2x", env).re, Math.sin(1.4), 1e-12, "sin 2x");
+  approx(H2Grader.evalComplex("sin x cos x", env).re, Math.sin(0.7) * Math.cos(0.7), 1e-12, "sin x cos x");
+  approx(H2Grader.evalComplex("sin 2x cos 3x", env).re, Math.sin(1.4) * Math.cos(2.1), 1e-12, "sin 2x cos 3x");
+  approx(H2Grader.evalComplex("tan x sin 3x", env).re, Math.tan(0.7) * Math.sin(2.1), 1e-12, "tan x sin 3x");
+  approx(H2Grader.evalComplex("x^2 ln 2x", env).re, 0.49 * Math.log(1.4), 1e-12, "x^2 ln 2x");
+  approx(H2Grader.evalComplex("ln x^2", env).re, Math.log(0.49), 1e-12, "ln x^2");
+  approx(H2Grader.evalComplex("ln 2x", env).re, Math.log(1.4), 1e-12, "ln 2x");
+  approx(H2Grader.evalComplex("ln 2 * x", env).re, Math.log(2) * 0.7, 1e-12, "ln 2 * x");
+  approx(H2Grader.evalComplex("sin 2x / 12", env).re, Math.sin(1.4) / 12, 1e-12, "sin 2x / 12");
+  approx(H2Grader.evalComplex("ln cos x", env).re, Math.log(Math.cos(0.7)), 1e-12, "ln cos x");
+  approx(H2Grader.evalComplex("ln cos^2 x", env).re, Math.log(Math.cos(0.7) ** 2), 1e-12, "ln cos^2 x");
+  approx(H2Grader.evalComplex("sin sqrt(x)", env).re, Math.sin(Math.sqrt(0.7)), 1e-12, "sin sqrt(x)");
+  approx(H2Grader.evalComplex("sin pi x", env).re, Math.sin(Math.PI * 0.7), 1e-12, "sin pi x");
+  approx(H2Grader.evalComplex("a cos x", env).re, 2.5 * Math.cos(0.7), 1e-12, "a cos x");
+  approx(H2Grader.evalComplex("a sin x", env).re, 2.5 * Math.sin(0.7), 1e-12, "a sin x");
+  approx(H2Grader.evalComplex("e^(2x) sin 3x", env).re, Math.exp(1.4) * Math.sin(2.1), 1e-12, "e^(2x) sin 3x");
+  approx(H2Grader.evalComplex("sin -x", env).re, Math.sin(-0.7), 1e-12, "sin -x");
+  approx(H2Grader.evalComplex("sin x (x + 1)", env).re, Math.sin(0.7) * 1.7, 1e-12, "sin x (x + 1)");
+
+  for (const bad of ["cos^2 + 1", "sin + 1", "cos^2", "sin()"]) {
+    assert.throws(() => H2Grader.evalComplex(bad, env), `${bad} should throw`);
+  }
+
+  const cleaned = H2Grader.preprocessExpr("-ln(1 + cos^2 x) + c");
+  assert.ok(!/[\u0000-\u001f]/.test(cleaned), `preprocessExpr should not leak control chars: ${cleaned}`);
+});
