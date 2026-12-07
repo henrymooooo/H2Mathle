@@ -96,9 +96,10 @@ for (const file of ctx.window.H2_BANK_FILES) {
   loadScript(ctx, file);
 }
 loadScript(ctx, "gc.js");
+loadScript(ctx, "snapshot.js");
 loadScript(ctx, "app.js");
 
-const { H2Grader, H2GC, H2_QUESTIONS, H2_BANK_FILES } = ctx.window;
+const { H2Grader, H2GC, H2Snapshot, H2_QUESTIONS, H2_BANK_FILES } = ctx.window;
 
 test("exports and manifest question bank integrity", () => {
   assert.ok(H2Grader, "window.H2Grader should be exposed");
@@ -528,4 +529,98 @@ test("pipe modulus notation in H2GC.math.evalNumExpr", () => {
   approx(H2GC.math.evalNumExpr("|x|^2", { x: -3 }), 9, 1e-12, "|x|^2");
   assert.throws(() => H2GC.math.evalNumExpr("|x", { x: 1 }), /Unclosed '\|'/);
   assert.throws(() => H2GC.math.evalNumExpr("||"), /Unclosed '\|'/);
+});
+
+test("H2Snapshot pure helpers: buildSnapshotHtml, findContentBounds, computeSafeScale, buildFilename", () => {
+  assert.ok(H2Snapshot, "window.H2Snapshot should be exposed");
+
+  const fullQ = {
+    id: "RI-2025-P1-Q1",
+    school: "RI",
+    paper: "2025 Prelim Paper 1",
+    qNum: "Q1",
+    stem: "Given $y = x^2$.",
+    parts: [{ label: "(Full)", marks: 4, prompt: "Find $\\frac{dy}{dx}$." }]
+  };
+  const fullHtml = H2Snapshot.buildSnapshotHtml(fullQ, {
+    partIndex: null,
+    renderMathText: H2Grader.renderMathText,
+    escapeHtml: H2Grader.escapeHtml
+  });
+  assert.ok(fullHtml.includes("RI &middot; 2025 Prelim Paper 1 &middot; Q1"));
+  assert.ok(fullHtml.includes("[4m]"));
+  assert.ok(fullHtml.includes("h2-snap-part-full"));
+  assert.ok(!fullHtml.includes("h2-snap-part-label"));
+
+  const multiQ = {
+    id: "ACJC-2025-P1-Q6",
+    school: "ACJC & Co",
+    paper: "2025 Paper 1",
+    qNum: "Q6",
+    diagramSvg: '<svg viewBox="0 0 100 50"><rect width="10" height="10"/></svg>',
+    stem: "Tank stem.",
+    parts: [
+      { label: "(a)", marks: 3, prompt: "Part A prompt." },
+      { label: "(b)", marks: 5, prompt: "Part B prompt." }
+    ]
+  };
+  const multiFull = H2Snapshot.buildSnapshotHtml(multiQ, {
+    partIndex: null,
+    renderMathText: (s) => s,
+    escapeHtml: H2Grader.escapeHtml
+  });
+  assert.ok(multiFull.includes("ACJC &amp; Co"));
+  assert.ok(multiFull.includes("[8m]"));
+  assert.ok(multiFull.includes('<svg viewBox="0 0 100 50">'));
+  assert.ok(multiFull.includes("(a)") && multiFull.includes("(b)"));
+
+  const partBWithStem = H2Snapshot.buildSnapshotHtml(multiQ, {
+    partIndex: 1,
+    includeStem: true,
+    renderMathText: (s) => s,
+    escapeHtml: H2Grader.escapeHtml
+  });
+  assert.ok(partBWithStem.includes("Part (b)"));
+  assert.ok(partBWithStem.includes("[5m]"));
+  assert.ok(partBWithStem.includes("Tank stem."));
+  assert.ok(partBWithStem.includes("h2-snap-parts-divided"));
+  assert.ok(!partBWithStem.includes("Part A prompt."));
+
+  const partBNoStem = H2Snapshot.buildSnapshotHtml(multiQ, {
+    partIndex: 1,
+    includeStem: false,
+    renderMathText: (s) => s,
+    escapeHtml: H2Grader.escapeHtml
+  });
+  assert.ok(!partBNoStem.includes("Tank stem."));
+  assert.ok(!partBNoStem.includes("<svg"));
+  assert.ok(!partBNoStem.includes("h2-snap-parts-divided"));
+  assert.ok(partBNoStem.includes("Part B prompt."));
+
+  // findContentBounds
+  const emptyBuf = new Uint8ClampedArray(10 * 10 * 4);
+  assert.equal(H2Snapshot.findContentBounds(emptyBuf, 10, 10), null);
+
+  const buf = new Uint8ClampedArray(10 * 10 * 4);
+  const setPixel = (x, y, a) => { buf[(y * 10 + x) * 4 + 3] = a; };
+  setPixel(2, 3, 255);
+  setPixel(7, 6, 120);
+  setPixel(5, 8, 5); // below default threshold 8
+  const bounds = H2Snapshot.findContentBounds(buf, 10, 10);
+  assert.deepEqual(JSON.parse(JSON.stringify(bounds)), {
+    minX: 2,
+    minY: 3,
+    maxX: 7,
+    maxY: 6
+  });
+
+  // computeSafeScale
+  assert.equal(H2Snapshot.computeSafeScale(560, 400, 2), 2);
+  const largeScale = H2Snapshot.computeSafeScale(800, 5000, 2);
+  assert.equal(largeScale, 1);
+
+  // buildFilename
+  assert.equal(H2Snapshot.buildFilename(fullQ, null), "RI-2025-P1-Q1.png");
+  assert.equal(H2Snapshot.buildFilename(fullQ, 0), "RI-2025-P1-Q1.png");
+  assert.equal(H2Snapshot.buildFilename(multiQ, 1), "ACJC-2025-P1-Q6-part-b.png");
 });

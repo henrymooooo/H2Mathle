@@ -1,6 +1,6 @@
 importScripts("./banks/manifest.js");
 
-const CACHE_NAME = "h2-daily-math-v16";
+const CACHE_NAME = "h2-daily-math-v17";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -10,6 +10,7 @@ const CORE_ASSETS = [
   "./questions.js",
   "./banks/manifest.js",
   "./gc.js",
+  "./snapshot.js",
   "./app.js"
 ];
 const BANK_ASSETS = (globalThis.H2_BANK_FILES || []).map((f) => "./" + f);
