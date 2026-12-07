@@ -1204,29 +1204,27 @@ body::before {
 .q-snap-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin-left: 8px;
-  padding: 4px 10px;
-  min-height: 30px;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: 6px;
+  padding: 0;
   border-radius: 4px;
-  border: 1px solid var(--accent-border);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: var(--sans);
-  font-size: 0.74rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
   vertical-align: middle;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
 }
-.q-snap-btn:hover {
-  border-color: var(--accent);
-  background: rgba(30, 58, 95, 0.14);
+.q-snap-btn:hover,
+.q-snap-btn:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 .q-snap-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.95);
 }
 .snap-icon {
   display: inline-block;
@@ -1630,26 +1628,6 @@ summary:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-}
-.part-snap-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  min-height: 26px;
-  padding: 3px 6px;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-}
-.part-snap-btn:hover,
-.part-snap-btn:focus-visible {
-  color: var(--accent);
-  border-color: var(--accent-border);
-  background: var(--accent-soft);
 }
 .part-actions {
   display: inline-flex;
@@ -2839,7 +2817,6 @@ summary:focus-visible {
   .controls-row,
   .keypad,
   .part-actions,
-  .part-snap-btn,
   .q-snap-btn,
   .snap-modal,
   .q-timer-wrap,
