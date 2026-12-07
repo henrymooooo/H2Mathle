@@ -1356,7 +1356,7 @@
   }
 
   // -------------------- 5. OFFLINE MATH EVALUATOR (Exact, 3 s.f., & d.p.) --------------------
-  function preprocessExpr(raw) {
+  function preprocessExpr(raw, forEval = false) {
     let s = (raw || "").trim().replace(/\+?\.{2,}/g, "").replace(/^\$/, "");
     s = s.replace(/\|([^|]+)\|/g, "(abs($1))");
     s = s
@@ -1381,35 +1381,56 @@
       return `${pre}\u0003${idx}\u0004`;
     });
 
-    s = s.replace(/\s+/g, "");
-
     s = s
       .replace(/arcsin/gi, "asin")
       .replace(/arccos/gi, "acos")
       .replace(/arctan/gi, "atan")
-      .replace(/sin\^\(?-1\)?(?=\()/gi, "asin")
-      .replace(/cos\^\(?-1\)?(?=\()/gi, "acos")
-      .replace(/tan\^\(?-1\)?(?=\()/gi, "atan");
+      .replace(/(?<!a)(sin|cos|tan)\s*\^\s*(?:\(\s*-1\s*\)|-1(?![\d.]))/gi, (_, fn) => "a" + fn.toLowerCase());
 
     const maskedFns = [];
-    s = s.replace(/(cosec|asin|acos|atan|sqrt|sin|cos|tan|sec|csc|cot|exp|log|abs|ln)(?=\()/gi, (fn) => {
+    s = s.replace(/(cosec|asin|acos|atan|sqrt|sin|cos|tan|sec|csc|cot|exp|log|abs|ln)(?=\s*(?:\(|[\^a-zA-Z0-9.\u0003-]))/gi, (fn) => {
       const idx = maskedFns.length;
       maskedFns.push(fn.toLowerCase());
       return `\u0001${idx}\u0002`;
     });
 
-    s = s.replace(/(\d|\u0004)([a-zA-Z(\u0001\u0003])/g, "$1*$2");
-    s = s.replace(/([a-zA-Z])(\u0001|\u0003|\()/g, "$1*$2");
-    s = s.replace(/(\))(\d|[a-zA-Z(\u0001\u0003])/g, "$1*$2");
-    s = s.replace(/(^|[^a-zA-Z\u0001\u0002\u0003\u0004])(pi|e|i)([a-zA-Z(\u0001\u0003])/g, "$1$2*$3");
+    // Wrap bare numeric or single-letter function exponents before stripping spaces so "cos^2 3x" stays "cos^(2) 3x"
+    s = s.replace(/(\u0001\d+\u0002)\s*\^\s*([+-]?(?:\d+\.?\d*|\.\d+)|[a-zA-Z](?=\s|\())/g, "$1^($2)");
 
+    s = s.replace(/\s+/g, "");
+
+    // Protect the closing ')' of function exponents fn^(...) from implicit multiplication with the following argument
+    const out = s.split("");
+    const fnExpDepths = [];
+    let depth = 0;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === "(") {
+        if (i >= 2 && out[i - 1] === "^" && out[i - 2] === "\u0002") fnExpDepths.push(depth);
+        depth++;
+      } else if (out[i] === ")") {
+        depth--;
+        if (fnExpDepths.length && fnExpDepths[fnExpDepths.length - 1] === depth) {
+          fnExpDepths.pop();
+          out[i] = "\u0005";
+        }
+      }
+    }
+    s = out.join("");
+
+    const imp = forEval ? "\u0006" : "*";
+    s = s.replace(/(\d|\u0004)([a-zA-Z(\u0001\u0003])/g, `$1${imp}$2`);
+    s = s.replace(/([a-zA-Z])(\u0001|\u0003|\()/g, `$1${imp}$2`);
+    s = s.replace(/(\))(\d|[a-zA-Z(\u0001\u0003])/g, `$1${imp}$2`);
+    s = s.replace(/(^|[^a-zA-Z\u0001\u0003\u0004])(pi|e|i)([a-zA-Z(\u0001\u0003])/g, `$1$2${imp}$3`);
+
+    s = s.replace(/\u0005/g, ")");
     s = s.replace(/\u0003(\d+)\u0004/g, (_, idx) => sciNums[Number(idx)]);
-    s = s.replace(/\u0001(\d+)\u0002/g, (_, idx) => maskedFns[Number(idx)]);
+    s = s.replace(/\u0001(\d+)\u0002/g, (_, idx) => forEval ? `\u0001${maskedFns[Number(idx)]}\u0002` : maskedFns[Number(idx)]);
     return s;
   }
 
   function evalComplex(exprStr, env = {}) {
-    const s = preprocessExpr(exprStr);
+    const s = preprocessExpr(exprStr, true);
     if (!s) throw new Error("Empty");
     let pos = 0;
 
@@ -1421,6 +1442,50 @@
       const d = b.re * b.re + b.im * b.im;
       if (d === 0) throw new Error("Div0");
       return C((a.re * b.re + a.im * b.im) / d, (a.im * b.re - a.re * b.im) / d);
+    };
+    const powC = (base, exp) => {
+      if (Math.abs(base.im) < 1e-12 && Math.abs(exp.im) < 1e-12) {
+        return C(Math.pow(base.re, exp.re), 0);
+      }
+      if (Math.abs(exp.im) < 1e-12 && Number.isInteger(exp.re) && exp.re >= 0) {
+        let r = C(1, 0);
+        for (let k = 0; k < exp.re; k++) r = mul(r, base);
+        return r;
+      }
+      const r = Math.hypot(base.re, base.im);
+      if (r === 0) {
+        if (exp.re > 0) return C(0, 0);
+        throw new Error("0^complex");
+      }
+      const theta = Math.atan2(base.im, base.re);
+      const lnBase = C(Math.log(r), theta);
+      const p = mul(exp, lnBase);
+      const mag = Math.exp(p.re);
+      return C(mag * Math.cos(p.im), mag * Math.sin(p.im));
+    };
+    const evalFn = (id, arg) => {
+      if (id === "abs") return C(Math.hypot(arg.re, arg.im), 0);
+      if (Math.abs(arg.im) > 1e-9) throw new Error("Complex fn");
+      const x = arg.re;
+      const fns = {
+        sqrt: () => x >= 0 ? C(Math.sqrt(x)) : C(0, Math.sqrt(-x)),
+        ln: () => C(Math.log(x)),
+        log: () => C(Math.log10(x)),
+        abs: () => C(Math.abs(x)),
+        sin: () => C(Math.sin(x)),
+        cos: () => C(Math.cos(x)),
+        tan: () => C(Math.tan(x)),
+        sec: () => C(1 / Math.cos(x)),
+        csc: () => C(1 / Math.sin(x)),
+        cosec: () => C(1 / Math.sin(x)),
+        cot: () => C(1 / Math.tan(x)),
+        exp: () => C(Math.exp(x)),
+        asin: () => C(Math.asin(x)),
+        acos: () => C(Math.acos(x)),
+        atan: () => C(Math.atan(x))
+      };
+      if (!fns[id]) throw new Error("Unknown fn " + id);
+      return fns[id]();
     };
 
     function parseExpr() {
@@ -1435,10 +1500,10 @@
 
     function parseTerm() {
       let left = parseUnary();
-      while (pos < s.length && (s[pos] === "*" || s[pos] === "/")) {
+      while (pos < s.length && (s[pos] === "*" || s[pos] === "\u0006" || s[pos] === "/")) {
         const op = s[pos++];
         const right = parseUnary();
-        left = op === "*" ? mul(left, right) : div(left, right);
+        left = (op === "*" || op === "\u0006") ? mul(left, right) : div(left, right);
       }
       return left;
     }
@@ -1453,27 +1518,20 @@
       let base = parsePrimary();
       if (pos < s.length && s[pos] === "^") {
         pos++;
-        const exp = parseUnary();
-        if (Math.abs(base.im) < 1e-12 && Math.abs(exp.im) < 1e-12) {
-          return C(Math.pow(base.re, exp.re), 0);
-        }
-        if (Math.abs(exp.im) < 1e-12 && Number.isInteger(exp.re) && exp.re >= 0) {
-          let r = C(1, 0);
-          for (let k = 0; k < exp.re; k++) r = mul(r, base);
-          return r;
-        }
-        const r = Math.hypot(base.re, base.im);
-        if (r === 0) {
-          if (exp.re > 0) return C(0, 0);
-          throw new Error("0^complex");
-        }
-        const theta = Math.atan2(base.im, base.re);
-        const lnBase = C(Math.log(r), theta);
-        const p = mul(exp, lnBase);
-        const mag = Math.exp(p.re);
-        return C(mag * Math.cos(p.im), mag * Math.sin(p.im));
+        return powC(base, parseUnary());
       }
       return base;
+    }
+
+    function parseBareArg() {
+      if (s[pos] === "-") { pos++; return mul(C(-1), parseBareArg()); }
+      if (s[pos] === "\u0001") return parsePow();
+      let val = parsePow();
+      while (pos < s.length && s[pos] === "\u0006" && s[pos + 1] !== "\u0001" && s[pos + 1] !== "(") {
+        pos++;
+        val = mul(val, parsePow());
+      }
+      return val;
     }
 
     function parsePrimary() {
@@ -1484,6 +1542,36 @@
         pos++;
         return val;
       }
+      if (s[pos] === "\u0001") {
+        pos++;
+        let id = "";
+        while (pos < s.length && s[pos] !== "\u0002") id += s[pos++];
+        if (s[pos] !== "\u0002") throw new Error("Unclosed fn token");
+        pos++;
+        let fnExp = null;
+        if (s[pos] === "^") {
+          pos++;
+          if (s[pos] === "(") {
+            pos++;
+            fnExp = parseExpr();
+            if (s[pos] !== ")") throw new Error("Unclosed fn exp");
+            pos++;
+          } else {
+            fnExp = parseUnary();
+          }
+        }
+        let arg;
+        if (s[pos] === "(") {
+          pos++;
+          arg = parseExpr();
+          if (s[pos] !== ")") throw new Error("Unclosed fn");
+          pos++;
+        } else {
+          arg = parseBareArg();
+        }
+        const val = evalFn(id, arg);
+        return fnExp ? powC(val, fnExp) : val;
+      }
       if (/[0-9.]/.test(s[pos])) {
         const m = s.slice(pos).match(/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i);
         if (!m || isNaN(Number(m[0]))) throw new Error("NaN");
@@ -1493,34 +1581,6 @@
       if (/[a-zA-Z]/.test(s[pos])) {
         let id = "";
         while (pos < s.length && /[a-zA-Z]/.test(s[pos])) id += s[pos++];
-        if (s[pos] === "(") {
-          pos++;
-          const arg = parseExpr();
-          if (s[pos] !== ")") throw new Error("Unclosed fn");
-          pos++;
-          if (id === "abs") return C(Math.hypot(arg.re, arg.im), 0);
-          if (Math.abs(arg.im) > 1e-9) throw new Error("Complex fn");
-          const x = arg.re;
-          const fns = {
-            sqrt: () => x >= 0 ? C(Math.sqrt(x)) : C(0, Math.sqrt(-x)),
-            ln: () => C(Math.log(x)),
-            log: () => C(Math.log10(x)),
-            abs: () => C(Math.abs(x)),
-            sin: () => C(Math.sin(x)),
-            cos: () => C(Math.cos(x)),
-            tan: () => C(Math.tan(x)),
-            sec: () => C(1 / Math.cos(x)),
-            csc: () => C(1 / Math.sin(x)),
-            cosec: () => C(1 / Math.sin(x)),
-            cot: () => C(1 / Math.tan(x)),
-            exp: () => C(Math.exp(x)),
-            asin: () => C(Math.asin(x)),
-            acos: () => C(Math.acos(x)),
-            atan: () => C(Math.atan(x))
-          };
-          if (!fns[id]) throw new Error("Unknown fn " + id);
-          return fns[id]();
-        }
         if (id === "pi") return C(Math.PI, 0);
         if (id === "e") return C(Math.E, 0);
         if (id === "i") return C(0, 1);
