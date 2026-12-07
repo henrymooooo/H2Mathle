@@ -1830,16 +1830,11 @@
     const qId = record.questionId;
     const isPinned = !!(qId && pinnedPartsByQuestion[qId]?.has(idx));
     const isFlagged = !!(qId && getQuestionNoteData(qId).flaggedParts.includes(part.label));
-    const hasMultiParts = !!(qMeta && qMeta.q && Array.isArray(qMeta.q.parts) && qMeta.q.parts.length > 1);
-    const partSnapHtml = hasMultiParts
-      ? `<button type="button" class="part-snap-btn" aria-label="Copy Part ${escapeHtml(part.label)} as image" title="Copy Part ${escapeHtml(part.label)} as image">${snapIconSvg()}</button>`
-      : "";
 
     pCard.innerHTML = `
       <div class="part-top">
         <span class="part-label">Part ${part.label} <small style="font-weight:400;color:var(--muted);">[${part.marks}m]</small></span>
         <span class="part-top-right">
-          ${partSnapHtml}
           <span class="part-actions">
             <button type="button" class="part-flag-btn ${isFlagged ? "flagged" : ""}" aria-pressed="${isFlagged ? "true" : "false"}" aria-label="Flag part ${part.label} for Study Log" title="Flag part ${part.label} for Study Log">${flagIconSvg(isFlagged)}</button>
             <button type="button" class="part-pin-dot ${isPinned ? "pinned" : ""}" aria-pressed="${isPinned ? "true" : "false"}" aria-label="Pin part ${part.label} to scratchpad" title="Pin part ${part.label} to scratchpad"></button>
@@ -1850,11 +1845,6 @@
       <div class="part-prompt">${renderMathText(part.prompt)}</div>
       <div class="part-interaction"></div>
     `;
-
-    const partSnapBtn = pCard.querySelector(".part-snap-btn");
-    if (partSnapBtn && hasMultiParts) {
-      partSnapBtn.onclick = () => openSnapshotModal(qMeta.q, idx);
-    }
 
     const pinBtn = pCard.querySelector(".part-pin-dot");
     if (pinBtn && qId) {
@@ -2356,9 +2346,7 @@
               </button>
               ${qTimer.elapsedSec > 0 ? `<button type="button" class="q-timer-reset" id="q-timer-reset" title="Reset timer">↺</button>` : ""}
             </span>
-            <button type="button" class="q-snap-btn" id="q-snap-btn" title="Copy cropped question image (for GoodNotes / notes)">
-              ${snapIconSvg()}<span>Copy Image</span>
-            </button>
+            <button type="button" class="q-snap-btn" id="q-snap-btn" aria-label="Copy question as image" title="Copy question as image">${snapIconSvg()}</button>
           </div>
         </div>
         <div class="tag-row">
@@ -4319,7 +4307,7 @@
             copyBtn.textContent = "Copied ✓";
             copyBtn.classList.remove("btn-primary");
             copyBtn.classList.add("btn-ok");
-            statusEl.textContent = "Copied! Paste straight into GoodNotes.";
+            statusEl.textContent = "Copied to clipboard.";
             snapState.copyResetTimer = setTimeout(() => {
               copyBtn.textContent = "Copy Image";
               copyBtn.classList.remove("btn-ok");
@@ -4337,7 +4325,7 @@
         if (!res) return;
         const title = snapState.q ? `${snapState.q.school} ${snapState.q.qNum}` : "H2 Mathle Question";
         const outcome = await window.H2Snapshot.shareOrDownloadSnapshot(res.blob, res.filename, title);
-        if (outcome === "shared") statusEl.textContent = "Shared! Choose GoodNotes or Save Image.";
+        if (outcome === "shared") statusEl.textContent = "Image shared.";
         else if (outcome === "downloaded") statusEl.textContent = "Saved PNG.";
       };
     }
@@ -4402,7 +4390,7 @@
           imgEl.src = res.dataUrl;
           imgEl.classList.add("ready");
           loadingEl.style.display = "none";
-          statusEl.textContent = "Tap Copy, or press & hold / drag into GoodNotes.";
+          statusEl.textContent = "Tap Copy, or press & hold / drag the image.";
         })
         .catch(() => {
           if (seq !== snapState.renderSeq) return;
