@@ -186,7 +186,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [0, 1, 1.5],
         answer: "1/2 * asin(x^2 / 4)",
-        placeholder: "Indefinite integral in terms of x (omit + C)",
+        placeholder: "Indefinite integral in terms of x (include + C)",
         solution:
           "$$\\int \\frac{x}{\\sqrt{16 - x^4}}\\,\\mathrm{d}x = \\frac{1}{2} \\int \\frac{2x}{\\sqrt{4^2 - (x^2)^2}}\\,\\mathrm{d}x = \\frac{1}{2}\\sin^{-1}\\left(\\frac{x^2}{4}\\right) + C$$"
       },
@@ -198,7 +198,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [0, 1, 1.5],
         answer: "(x^2/4)*asin(x^2/4) + (1/4)*sqrt(16 - x^4)",
-        placeholder: "Indefinite integral in terms of x (omit + C)",
+        placeholder: "Indefinite integral in terms of x (include + C)",
         solution:
           "Using integration by parts, let $u = \\frac{1}{2}\\sin^{-1}\\left(\\frac{x^2}{4}\\right)$ and $\\frac{\\mathrm{d}v}{\\mathrm{d}x} = x$.<br>" +
           "From part (a), $\\frac{\\mathrm{d}u}{\\mathrm{d}x} = \\frac{x}{\\sqrt{16 - x^4}}$, and $v = \\frac{1}{2}x^2$.<br>" +

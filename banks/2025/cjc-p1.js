@@ -574,7 +574,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [0, 1, 3],
         answer: "ln(abs(x+1)) - (2/sqrt(11))*atan((6*x+1)/sqrt(11))",
-        placeholder: "Antiderivative in x (omit + C)",
+        placeholder: "Antiderivative in x (include + C)",
         solution: "$$\\int \\left(\\frac{1}{x+1} - \\frac{1}{3x^2+x+1}\\right)\\mathrm{d}x = \\ln|x+1| - \\frac{1}{3}\\int \\frac{1}{x^2 + \\frac{1}{3}x + \\frac{1}{3}}\\,\\mathrm{d}x$$ $$= \\ln|x+1| - \\frac{1}{3}\\int \\frac{1}{\\left(x + \\frac{1}{6}\\right)^2 + \\frac{11}{36}}\\,\\mathrm{d}x$$ $$= \\ln|x+1| - \\frac{1}{3}\\cdot\\frac{1}{\\frac{\\sqrt{11}}{6}}\\tan^{-1}\\left(\\frac{x + \\frac{1}{6}}{\\frac{\\sqrt{11}}{6}}\\right) + C = \\ln|x+1| - \\frac{2}{\\sqrt{11}}\\tan^{-1}\\left(\\frac{6x+1}{\\sqrt{11}}\\right) + C.$$"
       },
       {

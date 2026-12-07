@@ -105,7 +105,7 @@ window.registerQuestions([
         mode: "antiderivative",
         answer: "x + 0.5*ln(abs(x^2 - 4*x + 1))",
         domainPoints: [5, 6, 7],
-        placeholder: "Antiderivative in x (omit + C)",
+        placeholder: "Antiderivative in x (include + C)",
         solution: "Perform polynomial long division first:<br>$$\\int \\frac{x^2 - 3x - 1}{x^2 - 4x + 1}\\,\\mathrm{d}x = \\int \\left(1 + \\frac{x - 2}{x^2 - 4x + 1}\\right)\\mathrm{d}x$$Notice that $\\frac{\\mathrm{d}}{\\mathrm{d}x}(x^2 - 4x + 1) = 2x - 4 = 2(x - 2)$:<br>$$= \\int 1\\,\\mathrm{d}x + \\frac{1}{2}\\int \\frac{2x - 4}{x^2 - 4x + 1}\\,\\mathrm{d}x = x + \\frac{1}{2}\\ln|x^2 - 4x + 1| + C$$"
       },
       {

@@ -436,6 +436,9 @@ test("bank self-check and mutation tests (must-reject)", (t) => {
           }
         }
       } else if (part.mode === "antiderivative") {
+        if (/\b(omit|without|no|exclude|ignore|drop)\b.*\+?\s*[cCk]\b/i.test(part.placeholder || "")) {
+          failures.push({ id: q.id, part: part.label, mode: "antiderivative", reason: `contradictory placeholder: ${part.placeholder}` });
+        }
         mutationsChecked++;
         const noConst = H2Grader.gradeSingleInput(part, String(part.answer));
         if (noConst.ok || !(noConst.msg && noConst.msg.includes("+ c"))) {

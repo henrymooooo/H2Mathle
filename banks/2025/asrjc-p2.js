@@ -207,7 +207,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [0, 1, 2],
         answer: "2*sqrt(3 + 2*x - x^2) - asin((x - 1)/2)",
-        placeholder: "Antiderivative in x (omit + c)",
+        placeholder: "Antiderivative in x (include + c)",
         solution:
           "$\\int \\frac{1 - 2x}{\\sqrt{3 + 2x - x^2}}\\,\\mathrm{d}x = \\int \\frac{2 - 2x}{\\sqrt{3 + 2x - x^2}}\\,\\mathrm{d}x - \\int \\frac{1}{\\sqrt{4 - (x - 1)^2}}\\,\\mathrm{d}x$<br>" +
           "$= 2\\sqrt{3 + 2x - x^2} - \\sin^{-1}\\left(\\frac{x - 1}{2}\\right) + c$."
@@ -220,7 +220,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [-1, 0, 1],
         answer: "(x^2/2 - 1)*ln(2 - x^2) - x^2/2",
-        placeholder: "Antiderivative in x (omit + c)",
+        placeholder: "Antiderivative in x (include + c)",
         solution:
           "Using integration by parts with $u = \\ln(2 - x^2)$ and $\\frac{\\mathrm{d}v}{\\mathrm{d}x} = x$ ($v = \\frac{x^2}{2}$):<br>" +
           "$\\int x\\ln(2 - x^2)\\,\\mathrm{d}x = \\frac{x^2}{2}\\ln(2 - x^2) - \\int \\frac{x^2}{2}\\left(\\frac{-2x}{2 - x^2}\\right)\\mathrm{d}x$<br>" +
