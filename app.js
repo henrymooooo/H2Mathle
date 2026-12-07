@@ -158,6 +158,10 @@
     return `<svg class="flag-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3.5 2.5v11M3.5 3h8l-1.8 3 1.8 3h-8" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
 
+  function snapIconSvg() {
+    return `<svg class="snap-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4.5 1.5v11a1 1 0 0 0 1 1h9M1.5 4.5h10a1 1 0 0 1 1 1v9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
   function showSolverRankToast(rank, mode) {
     try {
       if (activeSolveToastTimer) {
@@ -1826,11 +1830,16 @@
     const qId = record.questionId;
     const isPinned = !!(qId && pinnedPartsByQuestion[qId]?.has(idx));
     const isFlagged = !!(qId && getQuestionNoteData(qId).flaggedParts.includes(part.label));
+    const hasMultiParts = !!(qMeta && qMeta.q && Array.isArray(qMeta.q.parts) && qMeta.q.parts.length > 1);
+    const partSnapHtml = hasMultiParts
+      ? `<button type="button" class="part-snap-btn" aria-label="Copy Part ${escapeHtml(part.label)} as image" title="Copy Part ${escapeHtml(part.label)} as image">${snapIconSvg()}</button>`
+      : "";
 
     pCard.innerHTML = `
       <div class="part-top">
         <span class="part-label">Part ${part.label} <small style="font-weight:400;color:var(--muted);">[${part.marks}m]</small></span>
         <span class="part-top-right">
+          ${partSnapHtml}
           <span class="part-actions">
             <button type="button" class="part-flag-btn ${isFlagged ? "flagged" : ""}" aria-pressed="${isFlagged ? "true" : "false"}" aria-label="Flag part ${part.label} for Study Log" title="Flag part ${part.label} for Study Log">${flagIconSvg(isFlagged)}</button>
             <button type="button" class="part-pin-dot ${isPinned ? "pinned" : ""}" aria-pressed="${isPinned ? "true" : "false"}" aria-label="Pin part ${part.label} to scratchpad" title="Pin part ${part.label} to scratchpad"></button>
@@ -1841,6 +1850,11 @@
       <div class="part-prompt">${renderMathText(part.prompt)}</div>
       <div class="part-interaction"></div>
     `;
+
+    const partSnapBtn = pCard.querySelector(".part-snap-btn");
+    if (partSnapBtn && hasMultiParts) {
+      partSnapBtn.onclick = () => openSnapshotModal(qMeta.q, idx);
+    }
 
     const pinBtn = pCard.querySelector(".part-pin-dot");
     if (pinBtn && qId) {
@@ -2342,6 +2356,9 @@
               </button>
               ${qTimer.elapsedSec > 0 ? `<button type="button" class="q-timer-reset" id="q-timer-reset" title="Reset timer">↺</button>` : ""}
             </span>
+            <button type="button" class="q-snap-btn" id="q-snap-btn" title="Copy cropped question image (for GoodNotes / notes)">
+              ${snapIconSvg()}<span>Copy Image</span>
+            </button>
           </div>
         </div>
         <div class="tag-row">
@@ -2354,6 +2371,9 @@
       <div id="parts-container"></div>
     `;
     wrap.appendChild(card);
+
+    const qSnapBtn = card.querySelector("#q-snap-btn");
+    if (qSnapBtn) qSnapBtn.onclick = () => openSnapshotModal(q, null);
 
     const openDailyBtn = card.querySelector("#open-daily-occurrence");
     if (openDailyBtn && dailyHit) {
@@ -4211,6 +4231,206 @@
     syncToolButtons();
   }
 
+  // -------------------- 10d. QUESTION IMAGE SNAPSHOT MODAL --------------------
+  const snapState = {
+    q: null,
+    partIndex: null,
+    includeStem: true,
+    renderSeq: 0,
+    renderPromise: null,
+    latestResult: null,
+    copyResetTimer: null
+  };
+
+  function closeSnapshotModal() {
+    const modal = document.getElementById("snap-modal");
+    if (!modal) return;
+    modal.classList.remove("open");
+    modal.setAttribute("aria-hidden", "true");
+    snapState.renderSeq++;
+    if (snapState.copyResetTimer) {
+      clearTimeout(snapState.copyResetTimer);
+      snapState.copyResetTimer = null;
+    }
+  }
+
+  function openSnapshotModal(q, initialPartIndex = null) {
+    const modal = document.getElementById("snap-modal");
+    if (!modal || !q || !window.H2Snapshot) return;
+
+    const canWebShare = typeof File !== "undefined" &&
+      typeof navigator.canShare === "function" &&
+      typeof navigator.share === "function";
+
+    if (!modal.dataset.built) {
+      modal.dataset.built = "1";
+      modal.innerHTML = `
+        <div class="snap-dialog" role="dialog" aria-modal="true" aria-label="Copy Question Image">
+          <div class="snap-head">
+            <div class="snap-head-title">
+              <strong>Copy Question Image</strong>
+              <small id="snap-q-meta"></small>
+            </div>
+            <button type="button" class="btn btn-ghost" id="snap-close" title="Close (Esc)">✕</button>
+          </div>
+          <div class="snap-scope-bar" id="snap-scope-bar"></div>
+          <label class="snap-stem-toggle" id="snap-stem-wrap">
+            <input type="checkbox" id="snap-stem-check" checked />
+            <span>Include stem &amp; diagram</span>
+          </label>
+          <div class="snap-preview-wrap">
+            <div class="snap-loading" id="snap-loading">Cropping question…</div>
+            <img id="snap-preview-img" class="snap-preview-img" alt="Cropped question preview" />
+          </div>
+          <div class="snap-footer">
+            <span class="snap-status" id="snap-status">Preparing image…</span>
+            <div class="snap-footer-actions">
+              <button type="button" class="btn" id="snap-share-btn">${canWebShare ? "Share / Save" : "Save PNG"}</button>
+              <button type="button" class="btn btn-primary" id="snap-copy-btn">Copy Image</button>
+            </div>
+          </div>
+        </div>
+      `;
+
+      modal.querySelector("#snap-close").onclick = closeSnapshotModal;
+      modal.onclick = (e) => { if (e.target === modal) closeSnapshotModal(); };
+
+      const stemCheck = modal.querySelector("#snap-stem-check");
+      stemCheck.onchange = () => {
+        snapState.includeStem = stemCheck.checked;
+        refreshSnapshotPreview();
+      };
+
+      const copyBtn = modal.querySelector("#snap-copy-btn");
+      const statusEl = modal.querySelector("#snap-status");
+      copyBtn.onclick = () => {
+        if (!snapState.latestResult && !snapState.renderPromise) return;
+        const blobPromise = snapState.latestResult
+          ? Promise.resolve(snapState.latestResult.blob)
+          : snapState.renderPromise.then((res) => res.blob);
+
+        if (snapState.copyResetTimer) {
+          clearTimeout(snapState.copyResetTimer);
+          snapState.copyResetTimer = null;
+        }
+
+        window.H2Snapshot.copyImageToClipboard(blobPromise)
+          .then(() => {
+            copyBtn.textContent = "Copied ✓";
+            copyBtn.classList.remove("btn-primary");
+            copyBtn.classList.add("btn-ok");
+            statusEl.textContent = "Copied! Paste straight into GoodNotes.";
+            snapState.copyResetTimer = setTimeout(() => {
+              copyBtn.textContent = "Copy Image";
+              copyBtn.classList.remove("btn-ok");
+              copyBtn.classList.add("btn-primary");
+            }, 2200);
+          })
+          .catch(() => {
+            statusEl.textContent = "Direct copy unavailable here — tap Share / Save, or press & hold the image above → Copy.";
+          });
+      };
+
+      const shareBtn = modal.querySelector("#snap-share-btn");
+      shareBtn.onclick = async () => {
+        const res = snapState.latestResult || (snapState.renderPromise ? await snapState.renderPromise.catch(() => null) : null);
+        if (!res) return;
+        const title = snapState.q ? `${snapState.q.school} ${snapState.q.qNum}` : "H2 Mathle Question";
+        const outcome = await window.H2Snapshot.shareOrDownloadSnapshot(res.blob, res.filename, title);
+        if (outcome === "shared") statusEl.textContent = "Shared! Choose GoodNotes or Save Image.";
+        else if (outcome === "downloaded") statusEl.textContent = "Saved PNG.";
+      };
+    }
+
+    const syncControls = () => {
+      const scopeBar = modal.querySelector("#snap-scope-bar");
+      const stemWrap = modal.querySelector("#snap-stem-wrap");
+      const stemCheck = modal.querySelector("#snap-stem-check");
+      const curQ = snapState.q;
+      const parts = Array.isArray(curQ.parts) ? curQ.parts : [];
+      const hasMulti = parts.length > 1;
+
+      if (hasMulti) {
+        const pills = [`<button type="button" class="snap-scope-btn${snapState.partIndex === null ? " active" : ""}" data-part="all">Full question</button>`];
+        parts.forEach((p, idx) => {
+          const active = snapState.partIndex === idx ? " active" : "";
+          pills.push(`<button type="button" class="snap-scope-btn${active}" data-part="${idx}">Part ${escapeHtml(p.label)}</button>`);
+        });
+        scopeBar.innerHTML = pills.join("");
+        scopeBar.style.display = "flex";
+        scopeBar.querySelectorAll(".snap-scope-btn").forEach((btn) => {
+          btn.onclick = () => {
+            const raw = btn.dataset.part;
+            snapState.partIndex = raw === "all" ? null : Number(raw);
+            syncControls();
+            refreshSnapshotPreview();
+          };
+        });
+      } else {
+        scopeBar.innerHTML = "";
+        scopeBar.style.display = "none";
+      }
+
+      const hasStem = Boolean(curQ.stem || curQ.diagramSvg || curQ.diagramImg);
+      const showStemToggle = snapState.partIndex !== null && hasStem;
+      stemWrap.style.display = showStemToggle ? "inline-flex" : "none";
+      stemCheck.checked = snapState.includeStem;
+    };
+
+    const refreshSnapshotPreview = () => {
+      const loadingEl = modal.querySelector("#snap-loading");
+      const imgEl = modal.querySelector("#snap-preview-img");
+      const statusEl = modal.querySelector("#snap-status");
+      const seq = ++snapState.renderSeq;
+      snapState.latestResult = null;
+      loadingEl.style.display = "flex";
+      imgEl.classList.remove("ready");
+      statusEl.textContent = "Cropping question…";
+
+      const promise = window.H2Snapshot.renderQuestionSnapshot(snapState.q, {
+        partIndex: snapState.partIndex,
+        includeStem: snapState.includeStem,
+        renderMathText,
+        escapeHtml
+      });
+      snapState.renderPromise = promise;
+
+      promise
+        .then((res) => {
+          if (seq !== snapState.renderSeq) return;
+          snapState.latestResult = res;
+          imgEl.src = res.dataUrl;
+          imgEl.classList.add("ready");
+          loadingEl.style.display = "none";
+          statusEl.textContent = "Tap Copy, or press & hold / drag into GoodNotes.";
+        })
+        .catch(() => {
+          if (seq !== snapState.renderSeq) return;
+          loadingEl.style.display = "none";
+          statusEl.textContent = "Could not render image. Try again.";
+        });
+    };
+
+    snapState.q = q;
+    snapState.partIndex = (initialPartIndex !== null && q.parts && q.parts[initialPartIndex]) ? initialPartIndex : null;
+    snapState.includeStem = true;
+    if (snapState.copyResetTimer) {
+      clearTimeout(snapState.copyResetTimer);
+      snapState.copyResetTimer = null;
+    }
+
+    const copyBtn = modal.querySelector("#snap-copy-btn");
+    copyBtn.textContent = "Copy Image";
+    copyBtn.classList.remove("btn-ok");
+    copyBtn.classList.add("btn-primary");
+    modal.querySelector("#snap-q-meta").textContent = [q.school, q.paper, q.qNum].filter(Boolean).join(" · ");
+
+    modal.classList.add("open");
+    modal.setAttribute("aria-hidden", "false");
+    syncControls();
+    refreshSnapshotPreview();
+  }
+
   function pickRandom(cat = null) {
     const pool = getFilteredRandomPool(cat);
     if (!pool.length) {
@@ -4226,6 +4446,7 @@
   }
 
   function switchTab(tab, keepRandom = false) {
+    closeSnapshotModal();
     const prevTab = currentTab;
     currentTab = tab;
     if (analyticsBooted && tab !== prevTab) {
@@ -4439,7 +4660,7 @@
       };
     }
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { closeMF26Modal(); closeGCModal(); closeScratchpadModal(); closeAskModal(); return; }
+      if (e.key === "Escape") { closeSnapshotModal(); closeMF26Modal(); closeGCModal(); closeScratchpadModal(); closeAskModal(); return; }
       if (isEditableTarget(e.target)) return;
       const scratchModal = document.getElementById("scratchpad-modal");
       if (scratchModal && scratchModal.classList.contains("open") && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
