@@ -608,7 +608,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [4, 5, 6],
         answer: "sqrt(x^2-9)/(9*x)",
-        placeholder: "Expression in terms of x (without + C)",
+        placeholder: "Expression in terms of x (include + C)",
         solution: "Let $x = 3\\sec\\theta$, then $\\frac{\\mathrm{d}x}{\\mathrm{d}\\theta} = 3\\sec\\theta\\tan\\theta$.<br>" +
           "$$\\int \\frac{1}{x^2\\sqrt{x^2 - 9}}\\,\\mathrm{d}x = \\int \\frac{3\\sec\\theta\\tan\\theta}{9\\sec^2\\theta\\sqrt{9\\sec^2\\theta - 9}}\\,\\mathrm{d}\\theta$$" +
           "$$= \\int \\frac{\\tan\\theta}{9\\sec\\theta\\tan\\theta}\\,\\mathrm{d}\\theta = \\frac{1}{9}\\int \\cos\\theta\\,\\mathrm{d}\\theta = \\frac{1}{9}\\sin\\theta + C$$" +

@@ -595,7 +595,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [0.1, 0.2, 0.3],
         answer: "-sin(6*x)/12 + tan(3*x)/3 - x/2",
-        placeholder: "Indefinite integral in terms of x (omit + C)",
+        placeholder: "Indefinite integral in terms of x (include + C)",
         solution: "Using $\\sin^2 3x = \\frac{1 - \\cos 6x}{2}$ and $\\tan^2 3x = \\sec^2 3x - 1$:<br>$$\\int \\sin^2 3x + \\tan^2 3x\\,\\mathrm{d}x = \\int \\left(\\frac{1 - \\cos 6x}{2} + \\sec^2 3x - 1\\right)\\mathrm{d}x$$<br>$$= \\int \\left(-\\frac{1}{2}\\cos 6x + \\sec^2 3x - \\frac{1}{2}\\right)\\mathrm{d}x$$<br>$$= -\\frac{1}{12}\\sin 6x + \\frac{1}{3}\\tan 3x - \\frac{1}{2}x + C$$"
       },
       {
@@ -606,7 +606,7 @@ window.registerQuestions([
         mode: "antiderivative",
         domainPoints: [1, 4, 9],
         answer: "2*sqrt(x) - 3*x^(1/3) + 6*x^(1/6) - 6*ln(x^(1/6) + 1)",
-        placeholder: "Indefinite integral in terms of x (omit + C)",
+        placeholder: "Indefinite integral in terms of x (include + C)",
         solution: "Let $x = u^6$ ($u > 0$). Then $\\frac{\\mathrm{d}x}{\\mathrm{d}u} = 6u^5$, $\\sqrt{x} = u^3$, and $\\sqrt[3]{x} = u^2$.<br>$$\\int \\frac{1}{\\sqrt{x} + \\sqrt[3]{x}}\\,\\mathrm{d}x = \\int \\frac{1}{u^3 + u^2} \\cdot 6u^5\\,\\mathrm{d}u = 6\\int \\frac{u^3}{u + 1}\\,\\mathrm{d}u$$<br>By polynomial long division, $\\frac{u^3}{u + 1} = u^2 - u + 1 - \\frac{1}{u + 1}$:<br>$$= 6\\int \\left(u^2 - u + 1 - \\frac{1}{u + 1}\\right)\\mathrm{d}u = 6\\left[\\frac{1}{3}u^3 - \\frac{1}{2}u^2 + u - \\ln(u + 1)\\right] + C$$<br>Substituting $u = x^{1/6}$:<br>$$= 2\\sqrt{x} - 3\\sqrt[3]{x} + 6\\sqrt[6]{x} - 6\\ln(\\sqrt[6]{x} + 1) + C$$"
       }
     ]

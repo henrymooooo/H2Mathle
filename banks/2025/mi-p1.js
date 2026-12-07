@@ -150,7 +150,7 @@ window.registerQuestions([
         mode: "antiderivative",
         answer: "sqrt(x^2 - 4)",
         domainPoints: [3, 4, 5],
-        placeholder: "Expression in x (omit + C)",
+        placeholder: "Expression in x (include + C)",
         solution:
           "$\\int \\frac{x}{\\sqrt{x^2 - 4}}\\,\\mathrm{d}x = \\frac{1}{2}\\int 2x(x^2 - 4)^{-\\frac{1}{2}}\\,\\mathrm{d}x$<br>" +
           "$= \\frac{1}{2}\\left[\\frac{(x^2 - 4)^{\\frac{1}{2}}}{\\frac{1}{2}}\\right] + C = \\sqrt{x^2 - 4} + C$."
@@ -163,7 +163,7 @@ window.registerQuestions([
         mode: "antiderivative",
         answer: "x^3*ln(2*x)/3 - x^3/9",
         domainPoints: [1, 2, 3],
-        placeholder: "Expression in x (omit + C)",
+        placeholder: "Expression in x (include + C)",
         solution:
           "Using integration by parts, let $u = \\ln(2x)$ and $\\frac{\\mathrm{d}v}{\\mathrm{d}x} = x^2$.<br>" +
           "Then $\\frac{\\mathrm{d}u}{\\mathrm{d}x} = \\frac{1}{x}$ and $v = \\frac{x^3}{3}$.<br><br>" +
@@ -179,7 +179,7 @@ window.registerQuestions([
         mode: "antiderivative",
         answer: "-ln(1 + cos(x)^2)",
         domainPoints: [0.5, 1, 2],
-        placeholder: "Expression in x (omit + C)",
+        placeholder: "Expression in x (include + C)",
         solution:
           "Since $\\frac{\\mathrm{d}}{\\mathrm{d}x}(1 + \\cos^2 x) = -2\\cos x \\sin x = -\\sin 2x$:<br>" +
           "$\\int \\frac{\\sin 2x}{1 + \\cos^2 x}\\,\\mathrm{d}x = -\\int \\frac{-2\\cos x\\sin x}{1 + \\cos^2 x}\\,\\mathrm{d}x$<br>" +

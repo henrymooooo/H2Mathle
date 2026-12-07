@@ -89,7 +89,7 @@ HARD QUIRK: In app.js, expr-pm is hardcoded to iterate ONLY over part.vars.c usi
 answer is the positive branch only (e.g. "sqrt(-c)/2").
 If the variable is NOT named c, do NOT use expr-pm; use mode: "expr-list" with both branches or type: "self".
 9. mode: "antiderivative"
-For indefinite integrals in x. answer omits + c.
+For indefinite integrals in x. The answer string omits + c, but placeholder must tell the user to include + c / + C (never "omit + c").
 Requires domainPoints: [x1, x2, x3] (3 valid points in the continuous domain of the antiderivative, e.g. [2, 3, 5] for \ln|x-1|).
 Evaluator automatically compares F(x_2) - F(x_1) and F(x_3) - F(x_1) and reminds the user if +C is missing.
 10. mode: "multi-field"

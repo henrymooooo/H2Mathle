@@ -338,7 +338,7 @@ window.registerQuestions([
         mode: "antiderivative",
         answer: "(2*x - 1)*sin(x) + 2*cos(x)",
         domainPoints: [0, 1, 2],
-        placeholder: "Expression in terms of x (omit + C)",
+        placeholder: "Expression in terms of x (include + C)",
         solution: "Using integration by parts with $u = 2x - 1$ and $\\frac{\\mathrm{d}v}{\\mathrm{d}x} = \\cos x$:<br>$$\\frac{\\mathrm{d}u}{\\mathrm{d}x} = 2, \\quad v = \\sin x$$<br>$$\\int (2x - 1)\\cos x\\,\\mathrm{d}x = (2x - 1)\\sin x - \\int 2\\sin x\\,\\mathrm{d}x = (2x - 1)\\sin x + 2\\cos x + C.$$"
       },
       {
