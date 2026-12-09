@@ -681,3 +681,25 @@ test("trig/log powers and unparenthesized function arguments in H2Grader", () =>
   const cleaned = H2Grader.preprocessExpr("-ln(1 + cos^2 x) + c");
   assert.ok(!/[\u0000-\u001f]/.test(cleaned), `preprocessExpr should not leak control chars: ${cleaned}`);
 });
+
+test("visual labs math self-checks", () => {
+  const labFiles = [
+    "labs/shared.js",
+    "labs/integration.js",
+    "labs/vectors.js",
+    "labs/complex.js",
+    "labs/graphs.js",
+    "labs/functions.js",
+    "labs/stats.js"
+  ];
+  for (const file of labFiles) {
+    loadScript(ctx, file);
+  }
+  const { H2Labs } = ctx.window;
+  assert.ok(H2Labs && H2Labs.labs && H2Labs.labs.size === 6, "Expected 6 registered visual labs");
+  const results = H2Labs.runAllSelfChecks();
+  assert.ok(results.length >= 35, `Expected at least 35 lab checks, got ${results.length}`);
+  for (const r of results) {
+    assert.ok(r.ok, `Lab check failed: ${r.name}`);
+  }
+});

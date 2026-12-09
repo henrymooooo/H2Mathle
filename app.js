@@ -278,6 +278,10 @@
     const badge = document.getElementById("feedback-context");
     if (!badge) return;
     const { qId, tab } = getFeedbackContext();
+    if (tab === "random" && practiceSubMode === "labs") {
+      badge.textContent = "Tab: Practice (Visual labs)";
+      return;
+    }
     badge.textContent = qId ? `Attached: ${qId}` : `Tab: ${TAB_LABELS[tab] || tab}`;
   }
   function setPageTitle(label, { prefixBrand = true } = {}) {
@@ -306,11 +310,28 @@
   };
   function getTabFromHash() {
     const slug = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+    if (slug === "labs" || slug.startsWith("labs/")) return "random";
     return HASH_TO_TAB[slug] || null;
+  }
+  function applyHashLabRoute() {
+    const slug = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
+    if (slug === "labs" || slug.startsWith("labs/")) {
+      practiceSubMode = "labs";
+      const subId = slug.slice(5);
+      if (VISUAL_LABS.some(l => l.id === subId)) activeLabId = subId;
+      return true;
+    }
+    return false;
   }
   function syncUrlQuestion(qId, tab = currentTab) {
     try {
       const url = new URL(window.location.href);
+      if (tab === "random" && practiceSubMode === "labs") {
+        url.searchParams.delete("q");
+        url.hash = `#labs/${activeLabId}`;
+        window.history.replaceState(null, "", url.toString());
+        return;
+      }
       if (qId) url.searchParams.set("q", qId);
       else url.searchParams.delete("q");
       url.hash = TAB_TO_HASH[tab] ? `#${TAB_TO_HASH[tab]}` : "";
@@ -388,6 +409,59 @@
   let randomQuestion = null;
   let randomState = {};
   let randomFilters = { topic: "all", school: "all", status: "all" };
+  let practiceSubMode = "questions";
+  let activeLabId = "int";
+  let labsLoadPromise = null;
+  let labsResizeObserver = null;
+
+  const LAB_FILES = [
+    "labs/shared.js",
+    "labs/integration.js",
+    "labs/vectors.js",
+    "labs/complex.js",
+    "labs/graphs.js",
+    "labs/functions.js",
+    "labs/stats.js"
+  ];
+
+  const VISUAL_LABS = [
+    { id: "int", label: "1. Integration", topic: "Integration" },
+    { id: "vec", label: "2. 3D vectors", topic: "Vectors" },
+    { id: "complex", label: "3. Argand diagram", topic: "Complex Numbers" },
+    { id: "graphs", label: "4. Graphs", topic: "Graphs & Transformations" },
+    { id: "functions", label: "5. Functions", topic: "Functions" },
+    { id: "stats", label: "6. Normal and hypothesis tests", topic: "Hypothesis Testing", topics: ["Normal Distribution", "Sampling & CLT", "Hypothesis Testing"] }
+  ];
+
+  function findLabForTopic(topic) {
+    if (!topic || topic === "all") return null;
+    return VISUAL_LABS.find(l => l.topic === topic || (Array.isArray(l.topics) && l.topics.includes(topic))) || null;
+  }
+
+  function ensureLabsLoaded() {
+    if (window.H2Labs && window.H2Labs.labs && window.H2Labs.labs.size >= VISUAL_LABS.length) {
+      return Promise.resolve(window.H2Labs);
+    }
+    if (!labsLoadPromise) {
+      labsLoadPromise = (async () => {
+        for (const src of LAB_FILES) {
+          await new Promise((resolve, reject) => {
+            const s = document.createElement("script");
+            s.src = src;
+            s.async = false;
+            s.onload = resolve;
+            s.onerror = () => reject(new Error(`Failed to load ${src}`));
+            document.body.appendChild(s);
+          });
+        }
+        return window.H2Labs;
+      })().catch((err) => {
+        labsLoadPromise = null;
+        throw err;
+      });
+    }
+    return labsLoadPromise;
+  }
   let mistakeTagFilter = "all";
   let studyLogMode = "mistakes";
   let flaggedSort = "date-desc";
@@ -2295,7 +2369,13 @@
         optionsHtml = `<option value="${q.id}" selected>${mark}${q.school} ${q.year || ""} ${q.qNum} (${label})</option>` + optionsHtml;
       }
       banner.innerHTML = `
-        <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">${scopeLabel} &middot; ${solvedInScope} / ${scopedPool.length} solved</span></span>
+        <div class="practice-banner-head">
+          <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">${scopeLabel} &middot; ${solvedInScope} / ${scopedPool.length} solved</span></span>
+          <div class="practice-sub-switch" role="tablist" aria-label="Practice mode">
+            <button type="button" class="practice-sub-btn active" id="practice-sub-questions" role="tab" aria-selected="true">Questions</button>
+            <button type="button" class="practice-sub-btn" id="practice-sub-labs" role="tab" aria-selected="false">Visual labs</button>
+          </div>
+        </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <button class="btn" id="rnd-match" title="Random question matching filters">Random (${filteredPool.length})</button>
           <button class="btn" id="rnd-pure">Random Pure</button>
@@ -2321,6 +2401,24 @@
         </div>
       `;
       wrap.appendChild(banner);
+      banner.querySelector("#practice-sub-labs").onclick = () => {
+        const matched = findLabForTopic(randomFilters.topic);
+        if (matched) activeLabId = matched.id;
+        practiceSubMode = "labs";
+        renderCurrent();
+      };
+      const topicLab = findLabForTopic(randomFilters.topic);
+      if (topicLab) {
+        const labPrompt = document.createElement("div");
+        labPrompt.className = "daily-context-note";
+        labPrompt.innerHTML = `<span>Visual lab available for ${escapeHtml(topicLab.label.replace(/^\d+\.\s*/, ""))}.</span><button type="button" class="daily-context-link" id="open-topic-lab">Open visual lab &rarr;</button>`;
+        wrap.appendChild(labPrompt);
+        labPrompt.querySelector("#open-topic-lab").onclick = () => {
+          activeLabId = topicLab.id;
+          practiceSubMode = "labs";
+          renderCurrent();
+        };
+      }
       banner.querySelector("#rnd-match").onclick = () => pickRandom(null);
       banner.querySelector("#rnd-pure").onclick = () => pickRandom("pure");
       banner.querySelector("#rnd-stats").onclick = () => pickRandom("stats");
@@ -3002,6 +3100,7 @@
     const main = document.getElementById("main-content");
     const openQuestionForPractice = (q, focusFlaggedParts = null) => {
       const hasFocus = Array.isArray(focusFlaggedParts) && focusFlaggedParts.length > 0;
+      practiceSubMode = "questions";
       randomQuestion = q;
       randomState = {
         questionId: q.id,
@@ -4479,7 +4578,105 @@
     refreshSnapshotPreview();
   }
 
+  async function renderVisualLabsView() {
+    if (labsResizeObserver) {
+      labsResizeObserver.disconnect();
+      labsResizeObserver = null;
+    }
+    setPageTitle("Visual labs");
+    activeQuestionId = null;
+    updateScratchpadCounter(null);
+    syncOpenDrawers();
+    syncFeedbackContext();
+    updateMetaBar();
+    syncUrlQuestion(null, "random");
+
+    const main = document.getElementById("main-content");
+    main.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.className = "animate-in";
+    main.appendChild(wrap);
+
+    const activeMeta = VISUAL_LABS.find(l => l.id === activeLabId) || VISUAL_LABS[0];
+    activeLabId = activeMeta.id;
+
+    const banner = document.createElement("div");
+    banner.className = "random-banner";
+    banner.innerHTML = `
+      <div class="practice-banner-head">
+        <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">Visual labs (Syllabus 9758)</span></span>
+        <div class="practice-sub-switch" role="tablist" aria-label="Practice mode">
+          <button type="button" class="practice-sub-btn" id="practice-sub-questions" role="tab" aria-selected="false">Questions</button>
+          <button type="button" class="practice-sub-btn active" id="practice-sub-labs" role="tab" aria-selected="true">Visual labs</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn" id="vl-practice-topic">Practice ${escapeHtml(activeMeta.topic)} questions &rarr;</button>
+      </div>
+    `;
+    wrap.appendChild(banner);
+
+    banner.querySelector("#practice-sub-questions").onclick = () => {
+      practiceSubMode = "questions";
+      if (!randomQuestion) pickRandom(null);
+      else renderCurrent();
+    };
+    banner.querySelector("#vl-practice-topic").onclick = () => {
+      randomFilters.topic = activeMeta.topic;
+      practiceSubMode = "questions";
+      pickRandom(null);
+    };
+
+    const rootEl = document.createElement("div");
+    rootEl.className = "vl-root";
+    rootEl.innerHTML = `
+      <nav class="segmented vl-lab-nav" role="tablist" aria-label="Visual lab topics">
+        ${VISUAL_LABS.map(l => `<button type="button" class="seg-btn ${l.id === activeLabId ? "active" : ""}" role="tab" aria-selected="${l.id === activeLabId ? "true" : "false"}" data-vl-tab="${l.id}">${escapeHtml(l.label)}</button>`).join("")}
+      </nav>
+      <div id="vl-active-host" class="vl-stack">
+        <div class="card" style="padding:18px;color:var(--muted);font-family:var(--sans);">Loading visual lab...</div>
+      </div>
+    `;
+    wrap.appendChild(rootEl);
+
+    rootEl.querySelectorAll("[data-vl-tab]").forEach(btn => {
+      btn.onclick = () => {
+        activeLabId = btn.dataset.vlTab;
+        renderVisualLabsView();
+      };
+    });
+
+    try {
+      const H2Labs = await ensureLabsLoaded();
+      if (currentTab !== "random" || practiceSubMode !== "labs") return;
+      const host = rootEl.querySelector("#vl-active-host");
+      if (!host) return;
+      const def = H2Labs && H2Labs.labs ? H2Labs.labs.get(activeLabId) : null;
+      if (!def || typeof def.mount !== "function") {
+        host.innerHTML = `<div class="card" style="padding:18px;color:var(--bad);font-family:var(--sans);">Could not load this visual lab.</div>`;
+        return;
+      }
+      host.innerHTML = "";
+      const inst = def.mount(host);
+      requestAnimationFrame(() => {
+        if (inst && typeof inst.onShow === "function") inst.onShow();
+      });
+      if (window.ResizeObserver) {
+        labsResizeObserver = new ResizeObserver(() => {
+          if (inst && typeof inst.onResize === "function") inst.onResize();
+        });
+        labsResizeObserver.observe(rootEl);
+      }
+    } catch (_) {
+      const host = rootEl.querySelector("#vl-active-host");
+      if (host) {
+        host.innerHTML = `<div class="card" style="padding:18px;color:var(--bad);font-family:var(--sans);">Could not load visual lab scripts. Check your connection if offline.</div>`;
+      }
+    }
+  }
+
   function pickRandom(cat = null) {
+    practiceSubMode = "questions";
     const pool = getFilteredRandomPool(cat);
     if (!pool.length) {
       randomQuestion = null;
@@ -4506,7 +4703,7 @@
       b.classList.toggle("active", active);
       b.setAttribute("aria-selected", active ? "true" : "false");
     });
-    if (tab === "random" && (!randomQuestion || !keepRandom)) pickRandom();
+    if (tab === "random" && practiceSubMode !== "labs" && (!randomQuestion || !keepRandom)) pickRandom();
     else renderCurrent();
     if (tab === "calendar" || tab === "mistakes") updateScratchpadCounter(null);
   }
@@ -4540,7 +4737,8 @@
       const rec = getDayRecord(today)[currentTab];
       renderQuestionView(q, rec, { dayKey: today });
     } else if (currentTab === "random") {
-      renderQuestionView(randomQuestion, randomState, { isRandom: true });
+      if (practiceSubMode === "labs") renderVisualLabsView();
+      else renderQuestionView(randomQuestion, randomState, { isRandom: true });
     } else if (currentTab === "calendar") {
       renderCalendarView();
     } else if (currentTab === "mistakes") {
@@ -4730,17 +4928,25 @@
       ? window.H2_QUESTIONS.find(x => x.id === qParam)
       : null;
     if (linkedQ) {
+      practiceSubMode = "questions";
       randomQuestion = linkedQ;
       randomState = { questionId: linkedQ.id, parts: {} };
       switchTab("random", true);
     } else {
-      switchTab(getTabFromHash() || "pure");
+      const hasLabHash = applyHashLabRoute();
+      switchTab(getTabFromHash() || "pure", hasLabHash);
     }
     analyticsBooted = true;
     trackEvent({ type: "visit", tab: currentTab, ref: getReferrerHost() });
     window.addEventListener("hashchange", () => {
+      const hasLabHash = applyHashLabRoute();
       const targetTab = getTabFromHash();
+      if (hasLabHash) {
+        switchTab("random", true);
+        return;
+      }
       if (targetTab && targetTab !== currentTab) {
+        if (targetTab === "random") practiceSubMode = "questions";
         switchTab(targetTab);
       }
     });
@@ -4751,6 +4957,7 @@
       let cardRO = null;
 
       function snapLastCardToGrid() {
+        if (mainEl.querySelector(".vl-root")) return;
         const cards = mainEl.querySelectorAll(".card");
         if (!cards.length) return;
         if (window.innerWidth <= 860) {
