@@ -20,6 +20,8 @@ Below the flagged panel, the Study Log lets you keep multiple reflection entries
 
 The Practice tab organizes the bank into 18 Syllabus 9758 topics grouped under Pure Mathematics and Probability & Statistics. You can filter by topic, school, and status (`Unseen`, `Missed`, `Solved`), or jump straight to any question, and changing a filter rolls a random matching question automatically. A two-step `Mark as Solved` confirmation tracks your progress per topic with a live solved counter, saved locally and included in JSON backups. If a question overlaps with the daily cycle, Practice notes when it appeared as a daily question, and the Daily tabs note when you have already marked it solved in Practice.
 
+Practice also includes a Visual labs section for six topics that are easier to see on a diagram: Integration (area and volumes of revolution), 3D vectors (perpendiculars and planes), Argand diagrams, Graphs, Functions (inverses and composites), and Normal and hypothesis tests. Each lab uses general curves or vectors with sliders so you can see how the method behaves, then pairs that with a prelim question from the bank. The lab scripts load only when you open a lab and are cached for offline use.
+
 A few extra study tools stay hidden until you open them:
 
 - MF27 (`M`): searchable formula reference drawer.
@@ -34,6 +36,7 @@ A few extra study tools stay hidden until you open them:
 - `styles.css`: Exam Folio Prussian Navy styling, 20px graph-grid paper backdrop, responsive rail layout, math-field styling, and drawer styles.
 - `app.js`: WYSIWYG math field, offline grader, daily scheduler, Practice tracking, Study Log, Scratchpad, and Ask drawer.
 - `gc.js`: standalone built-in calculator engine and drawer (distributions, hypothesis tests, regression, linear and polynomial solvers, numerical calculus, and graph canvas).
+- `labs/*.js`: lazy-loaded visual lab modules (`shared.js`, `integration.js`, `vectors.js`, `complex.js`, `graphs.js`, `functions.js`, `stats.js`) for the Practice tab.
 - `questions.js`: question registry (`window.registerQuestions`).
 - `banks/manifest.js`, `banks/2025/*.js`, and `banks/2026/*.js`: 2025 and 2026 JC prelim question banks (64 papers, 727 questions).
 - `PROMPT-GUIDE.MD`: LLM prompt template for converting past-paper PDFs into question bank `.js` files.
