@@ -586,6 +586,85 @@
     return { first, second };
   }
 
+  function findDomainBoundary(fn, validX, invalidX) {
+    let validY = fn(validX);
+    if (!Number.isFinite(validY)) return null;
+    for (let i = 0; i < 54; i++) {
+      if (Math.abs(validX - invalidX) <= 1e-14 * Math.max(1, Math.abs(validX), Math.abs(invalidX))) break;
+      const m = 0.5 * (validX + invalidX);
+      if (m === validX || m === invalidX) break;
+      const fm = fn(m);
+      if (Number.isFinite(fm)) {
+        validX = m;
+        validY = fm;
+      } else {
+        invalidX = m;
+      }
+    }
+    return { x: validX, y: validY };
+  }
+
+  function refineRoot(fn, a, b) {
+    let fa = fn(a), fb = fn(b);
+    if (fa === 0) return a;
+    if (fb === 0) return b;
+    for (let i = 0; i < 64; i++) {
+      const m = 0.5 * (a + b), fm = fn(m);
+      if (fm === 0 || m === a || m === b || Math.abs(b - a) <= 1e-14 * Math.max(1, Math.abs(a), Math.abs(b))) return m;
+      if ((fa < 0 && fm < 0) || (fa > 0 && fm > 0)) { a = m; fa = fm; }
+      else { b = m; fb = fm; }
+    }
+    return 0.5 * (a + b);
+  }
+
+  function findBracketedRoots(fn, xmin, xmax) {
+    const N = 400;
+    const roots = [];
+    const dedupTol = Math.max(1e-9, (xmax - xmin) * 1e-5);
+    const pushRoot = (r) => {
+      if (!Number.isFinite(r)) return;
+      if (Math.abs(r) < 1e-12) {
+        const f0 = fn(0);
+        if (Number.isFinite(f0) && Math.abs(f0) <= Math.max(1e-9, Math.abs(fn(r)) * 2)) r = 0;
+      }
+      if (!roots.length || Math.abs(r - roots[roots.length - 1]) > dedupTol) roots.push(r);
+    };
+    let px = xmin, py = fn(xmin);
+    for (let i = 1; i <= N; i++) {
+      const x = xmin + (i / N) * (xmax - xmin);
+      const y = fn(x);
+      if (Number.isFinite(py) && Number.isFinite(y)) {
+        if ((py < 0 && y > 0) || (py > 0 && y < 0)) {
+          const r = refineRoot(fn, px, x);
+          if (Math.abs(fn(r)) < 1e-3) pushRoot(r);
+        } else if (Math.abs(py) < 1e-11) {
+          pushRoot(px);
+        }
+      } else if (Number.isFinite(py) && !Number.isFinite(y)) {
+        const bd = findDomainBoundary(fn, px, x);
+        if (bd) {
+          if (Math.abs(bd.y) < 1e-5) pushRoot(bd.x);
+          else if ((py < 0 && bd.y > 0) || (py > 0 && bd.y < 0)) {
+            const r = refineRoot(fn, px, bd.x);
+            if (Math.abs(fn(r)) < 1e-3) pushRoot(r);
+          }
+        }
+      } else if (!Number.isFinite(py) && Number.isFinite(y)) {
+        const bd = findDomainBoundary(fn, x, px);
+        if (bd) {
+          if (Math.abs(bd.y) < 1e-5) pushRoot(bd.x);
+          else if ((bd.y < 0 && y > 0) || (bd.y > 0 && y < 0)) {
+            const r = refineRoot(fn, bd.x, x);
+            if (Math.abs(fn(r)) < 1e-3) pushRoot(r);
+          }
+        }
+      }
+      px = x; py = y;
+    }
+    if (Number.isFinite(py) && Math.abs(py) < 1e-11) pushRoot(px);
+    return roots;
+  }
+
   // ---------- 2. UI BUILDER ----------
   let redrawGraphFn = null;
   let isGraphTabActiveFn = () => false;
@@ -1432,28 +1511,56 @@
 
       const plotCurve = (expr, color) => {
         if (!expr.trim()) return;
+        const evalY = (x) => { try { return evalNumExpr(expr, { x }, degMode); } catch (_) { return NaN; } };
         gCtx.strokeStyle = color;
         gCtx.lineWidth = 2;
         gCtx.beginPath();
         let started = false;
-        let prevY = null;
+        let prevX = null;
+        let prevMathY = NaN;
+        let prevSy = null;
         const samples = Math.max(240, Math.floor(W * 1.5));
         for (let i = 0; i <= samples; i++) {
           const sx = (i / samples) * W;
           const x = win.xmin + (i / samples) * (win.xmax - win.xmin);
-          let y;
-          try { y = evalNumExpr(expr, { x }, degMode); } catch (_) { y = NaN; }
+          const y = evalY(x);
           const sy = toSy(y);
-          const jump = prevY !== null && Math.abs(sy - prevY) > H * 0.8;
-          if (!Number.isFinite(y) || sy < -H * 2 || sy > H * 3 || jump) {
+          if (!Number.isFinite(y)) {
+            if (i > 0 && Number.isFinite(prevMathY) && started) {
+              const bd = findDomainBoundary(evalY, prevX, x);
+              if (bd && Number.isFinite(bd.y)) {
+                const bdSy = toSy(bd.y);
+                if (bdSy >= -H * 2 && bdSy <= H * 3) gCtx.lineTo(toSx(bd.x), bdSy);
+              }
+            }
             started = false;
-          } else if (!started) {
-            gCtx.moveTo(sx, sy);
-            started = true;
           } else {
-            gCtx.lineTo(sx, sy);
+            const jump = prevSy !== null && Number.isFinite(prevMathY) && Math.abs(sy - prevSy) > H * 0.8;
+            if (sy < -H * 2 || sy > H * 3 || jump) {
+              started = false;
+            } else if (!started) {
+              if (i > 0 && !Number.isFinite(prevMathY)) {
+                const bd = findDomainBoundary(evalY, x, prevX);
+                if (bd && Number.isFinite(bd.y)) {
+                  const bdSy = toSy(bd.y);
+                  if (bdSy >= -H * 2 && bdSy <= H * 3) {
+                    gCtx.moveTo(toSx(bd.x), bdSy);
+                    gCtx.lineTo(sx, sy);
+                    started = true;
+                  }
+                }
+              }
+              if (!started) {
+                gCtx.moveTo(sx, sy);
+                started = true;
+              }
+            } else {
+              gCtx.lineTo(sx, sy);
+            }
           }
-          prevY = sy;
+          prevX = x;
+          prevMathY = y;
+          prevSy = sy;
         }
         gCtx.stroke();
       };
@@ -1489,41 +1596,6 @@
         traceEl.innerHTML = parts.join("");
       }
     }
-
-    const refineRoot = (fn, a, b) => {
-      let fa = fn(a), fb = fn(b);
-      if (Math.abs(fa) < 1e-10) return a;
-      if (Math.abs(fb) < 1e-10) return b;
-      for (let i = 0; i < 50; i++) {
-        const m = 0.5 * (a + b), fm = fn(m);
-        if (Math.abs(fm) < 1e-11 || Math.abs(b - a) < 1e-9) return m;
-        if ((fa < 0 && fm < 0) || (fa > 0 && fm > 0)) { a = m; fa = fm; }
-        else { b = m; fb = fm; }
-      }
-      return 0.5 * (a + b);
-    };
-
-    const findBracketedRoots = (fn, xmin, xmax) => {
-      const N = 400;
-      const roots = [];
-      let px = xmin, py = fn(xmin);
-      for (let i = 1; i <= N; i++) {
-        const x = xmin + (i / N) * (xmax - xmin);
-        const y = fn(x);
-        if (Number.isFinite(py) && Number.isFinite(y)) {
-          if (Math.abs(py) < 1e-9) {
-            if (!roots.length || Math.abs(px - roots[roots.length - 1]) > 1e-4) roots.push(px);
-          } else if ((py < 0 && y > 0) || (py > 0 && y < 0)) {
-            const r = refineRoot(fn, px, x);
-            if (Math.abs(fn(r)) < 1e-3 && (!roots.length || Math.abs(r - roots[roots.length - 1]) > 1e-4)) {
-              roots.push(r);
-            }
-          }
-        }
-        px = x; py = y;
-      }
-      return roots;
-    };
 
     ["#gc-gr-y1", "#gc-gr-y2", "#gc-gr-xmin", "#gc-gr-xmax", "#gc-gr-ymin", "#gc-gr-ymax"].forEach(s => {
       q(s).oninput = () => { findingsEl.style.display = "none"; drawGraph(); };
@@ -1643,7 +1715,9 @@
       solveLinear,
       polyRoots,
       fnInt,
-      nDeriv
+      nDeriv,
+      findDomainBoundary,
+      findBracketedRoots
     }
   };
 })();
