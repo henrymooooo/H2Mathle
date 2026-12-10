@@ -33,6 +33,27 @@ const BOT_UA_RE = /bot|crawler|spider|headless|lighthouse|pingdom|uptime|slurp|b
 const QID_RE = /^[A-Za-z0-9_-]{3,48}$/;
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const RANGE_DAYS = new Set(["1", "7", "14", "30", "90", "all"]);
+const MAX_SYNC_BYTES = 512 * 1024;
+const OWNER_SYNC_TABLE_SQL =
+  "CREATE TABLE IF NOT EXISTS owner_sync (" +
+  "id INTEGER PRIMARY KEY CHECK (id = 1), " +
+  "version INTEGER NOT NULL DEFAULT 0, " +
+  "payload TEXT NOT NULL, " +
+  "updated_at INTEGER NOT NULL" +
+  ")";
+
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+function validateSyncState(state) {
+  return (
+    isPlainObject(state) &&
+    isPlainObject(state.days) &&
+    (state.notes === undefined || isPlainObject(state.notes)) &&
+    (state.practiceSolved === undefined || isPlainObject(state.practiceSolved))
+  );
+}
 
 function getStudyDay(nowMs = Date.now()) {
   // SGT is UTC+8; the 6:00 AM SGT reset corresponds to UTC+2.
@@ -61,6 +82,38 @@ function corsHeadersForIngest(origin) {
     headers["Access-Control-Allow-Origin"] = origin;
   }
   return headers;
+}
+
+function corsHeadersForSync(origin) {
+  const headers = {
+    "Access-Control-Allow-Methods": "GET, PUT, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+    "Cache-Control": "no-store",
+    "X-Robots-Tag": "noindex, nofollow"
+  };
+  if (isAllowedOrigin(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
+
+async function ensureOwnerSyncTable(db) {
+  await db.batch([db.prepare(OWNER_SYNC_TABLE_SQL).bind()]);
+}
+
+async function runSyncDbOp(db, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table/i.test(msg)) {
+      await ensureOwnerSyncTable(db);
+      return await fn();
+    }
+    throw err;
+  }
 }
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
@@ -354,6 +407,131 @@ async function handleIngest(request, env) {
     );
   }
   return new Response(null, { status: 204, headers: corsHeaders });
+}
+
+async function handleOwnerSync(request, env, method) {
+  const origin = request.headers.get("Origin");
+  if (origin && !isAllowedOrigin(origin)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+  const corsHeaders = corsHeadersForSync(origin);
+
+  const authed = await verifyBearerToken(
+    request.headers.get("Authorization"),
+    env.SYNC_TOKEN || env.ADMIN_TOKEN
+  );
+  if (!authed) {
+    return jsonResponse({ error: "Unauthorized" }, 401, corsHeaders);
+  }
+
+  if (method === "GET") {
+    const batchRes = await runSyncDbOp(env.DB, () =>
+      env.DB.batch([
+        env.DB.prepare("SELECT version, payload, updated_at FROM owner_sync WHERE id = 1").bind()
+      ])
+    );
+    const row = batchRes[0]?.results?.[0] || null;
+    if (!row) {
+      return jsonResponse({ ok: true, version: 0, updatedAt: 0, state: null }, 200, corsHeaders);
+    }
+    let state = null;
+    try {
+      state = JSON.parse(row.payload);
+    } catch (_) {
+      state = null;
+    }
+    return jsonResponse(
+      {
+        ok: true,
+        version: Number(row.version) || 0,
+        updatedAt: Number(row.updated_at) || 0,
+        state
+      },
+      200,
+      corsHeaders
+    );
+  }
+
+  const rawBody = await readBoundedText(request, MAX_SYNC_BYTES);
+  if (rawBody === null) {
+    return jsonResponse({ error: "Payload too large" }, 413, corsHeaders);
+  }
+
+  let body;
+  try {
+    body = JSON.parse(rawBody);
+  } catch (_) {
+    return jsonResponse({ error: "Invalid JSON" }, 400, corsHeaders);
+  }
+
+  if (
+    !isPlainObject(body) ||
+    !Number.isInteger(body.baseVersion) ||
+    body.baseVersion < 0 ||
+    !validateSyncState(body.state)
+  ) {
+    return jsonResponse({ error: "Invalid sync payload" }, 400, corsHeaders);
+  }
+
+  const canonicalState = {
+    days: body.state.days,
+    notes: body.state.notes || {},
+    practiceSolved: body.state.practiceSolved || {}
+  };
+  const serialized = JSON.stringify(canonicalState);
+  const nowMs = Date.now();
+  const baseVersion = body.baseVersion;
+  const nextVersion = baseVersion + 1;
+
+  const batchRes = await runSyncDbOp(env.DB, () => {
+    const writeStmt =
+      baseVersion === 0
+        ? env.DB
+            .prepare(
+              "INSERT OR IGNORE INTO owner_sync (id, version, payload, updated_at) VALUES (1, 1, ?, ?)"
+            )
+            .bind(serialized, nowMs)
+        : env.DB
+            .prepare(
+              "UPDATE owner_sync SET version = version + 1, payload = ?, updated_at = ? WHERE id = 1 AND version = ?"
+            )
+            .bind(serialized, nowMs, baseVersion);
+    const readStmt = env.DB
+      .prepare("SELECT version, payload, updated_at FROM owner_sync WHERE id = 1")
+      .bind();
+    return env.DB.batch([writeStmt, readStmt]);
+  });
+
+  const writeRes = batchRes[0];
+  const row = batchRes[1]?.results?.[0] || null;
+  const updated =
+    writeRes && writeRes.meta && typeof writeRes.meta.changes === "number"
+      ? writeRes.meta.changes > 0
+      : Boolean(row && Number(row.version) === nextVersion && Number(row.updated_at) === nowMs);
+
+  if (updated) {
+    return jsonResponse({ ok: true, version: nextVersion, updatedAt: nowMs }, 200, corsHeaders);
+  }
+
+  let rowState = null;
+  if (row && typeof row.payload === "string") {
+    try {
+      rowState = JSON.parse(row.payload);
+    } catch (_) {
+      rowState = null;
+    }
+  }
+  return jsonResponse(
+    {
+      ok: false,
+      error: "Version conflict",
+      version: row ? Number(row.version) || 0 : 0,
+      updatedAt: row ? Number(row.updated_at) || 0 : 0,
+      state: rowState
+    },
+    409,
+    corsHeaders
+  );
 }
 
 async function handleAdminStats(request, env, url) {
@@ -841,6 +1019,23 @@ export default {
           return await handleIngest(request, env);
         }
         return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+
+      if (pathname === "/v1/sync") {
+        if (method === "OPTIONS") {
+          return new Response(null, {
+            status: 204,
+            headers: corsHeadersForSync(request.headers.get("Origin"))
+          });
+        }
+        if (method === "GET" || method === "PUT") {
+          return await handleOwnerSync(request, env, method);
+        }
+        return jsonResponse(
+          { error: "Method not allowed" },
+          405,
+          corsHeadersForSync(request.headers.get("Origin"))
+        );
       }
 
       if (pathname === "/v1/admin/stats" && method === "GET") {

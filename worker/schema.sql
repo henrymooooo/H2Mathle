@@ -46,3 +46,10 @@ CREATE TABLE IF NOT EXISTS daily_solvers (
   PRIMARY KEY (study_day, mode, anon_hash),
   UNIQUE (study_day, mode, solve_rank)
 );
+
+CREATE TABLE IF NOT EXISTS owner_sync (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  version INTEGER NOT NULL DEFAULT 0,
+  payload TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
