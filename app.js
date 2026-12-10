@@ -792,35 +792,196 @@
       .sort((a, b) => a.id.localeCompare(b.id));
   }
 
-  const dailyCycleCache = new Map();
+  const eraScheduleCache = new Map();
 
-  function computeScheduledQuestion(dayKey, category, pool = getCategoryPool(category)) {
-    if (!pool.length) return null;
+  function dayKeyToIndex(dayKey) {
     const [y, m, d] = dayKey.split("-").map(Number);
-    const dayIndex = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+    return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+  }
+
+  function shuffleDeterministic(list, seedStr) {
+    const rand = mulberry32(hashSeed(seedStr));
+    const shuffled = list.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+  }
+
+  function getQuestionDailyFrom(q, releases = window.H2_DAILY_RELEASES) {
+    if (!q || !Array.isArray(releases)) return LAUNCH_DAY_KEY;
+    let earliest = null;
+    for (const rel of releases) {
+      if (!rel || typeof rel.from !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rel.from)) continue;
+      const hasYear = rel.year != null;
+      const hasSchools = Array.isArray(rel.schools) && rel.schools.length > 0;
+      const hasIds = Array.isArray(rel.ids) && rel.ids.length > 0;
+      if (!hasYear && !hasSchools && !hasIds) continue;
+      if (hasYear && q.year !== rel.year) continue;
+      if (hasSchools && !rel.schools.includes(q.school)) continue;
+      if (hasIds && !rel.ids.includes(q.id)) continue;
+      if (!earliest || rel.from < earliest) earliest = rel.from;
+    }
+    return earliest || LAUNCH_DAY_KEY;
+  }
+
+  function computeLegacyScheduledQuestion(dayIndex, category, pool, cycleCache) {
+    if (!pool.length) return null;
     const cycle = Math.floor(dayIndex / pool.length);
     const offset = ((dayIndex % pool.length) + pool.length) % pool.length;
     const cacheKey = `${category}:${cycle}:${pool.length}`;
-    let shuffled = dailyCycleCache.get(cacheKey);
+    let shuffled = cycleCache.get(cacheKey);
     if (!shuffled) {
-      const rand = mulberry32(hashSeed(`h2-daily-math:${category}:${cycle}`));
-      shuffled = pool.slice();
-      for (let i = shuffled.length - 1; i > 0; i--) {
-        const j = Math.floor(rand() * (i + 1));
-        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-      }
-      dailyCycleCache.set(cacheKey, shuffled);
+      shuffled = shuffleDeterministic(pool, `h2-daily-math:${category}:${cycle}`);
+      cycleCache.set(cacheKey, shuffled);
     }
     return shuffled[offset];
   }
 
+  function buildEraScheduleContext(category, questions, releases) {
+    const catQuestions = questions
+      .filter(q => q.category === category)
+      .slice()
+      .sort((a, b) => a.id.localeCompare(b.id));
+
+    const eraDateSet = new Set();
+    if (Array.isArray(releases)) {
+      for (const rel of releases) {
+        if (!rel || typeof rel.from !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rel.from)) continue;
+        if (rel.from <= LAUNCH_DAY_KEY) continue;
+        const hasMatcher =
+          rel.year != null ||
+          (Array.isArray(rel.schools) && rel.schools.length > 0) ||
+          (Array.isArray(rel.ids) && rel.ids.length > 0);
+        if (hasMatcher) eraDateSet.add(rel.from);
+      }
+    }
+    const eraDates = [...eraDateSet].sort();
+
+    const basePool = [];
+    const eraAdditions = new Map();
+    for (const d of eraDates) eraAdditions.set(d, []);
+    for (const q of catQuestions) {
+      const from = getQuestionDailyFrom(q, releases);
+      if (from <= LAUNCH_DAY_KEY || !eraAdditions.has(from)) {
+        basePool.push(q);
+      } else {
+        eraAdditions.get(from).push(q);
+      }
+    }
+
+    const legacyCache = new Map();
+    const eras = [];
+    if (eraDates.length > 0) {
+      const launchIdx = dayKeyToIndex(LAUNCH_DAY_KEY);
+      const era0EndIdx = dayKeyToIndex(eraDates[0]);
+      let remaining = [];
+      if (basePool.length > 0) {
+        const seen = new Set();
+        let lastCycle = null;
+        for (let d = launchIdx; d < era0EndIdx; d++) {
+          const cycle = Math.floor(d / basePool.length);
+          if (cycle !== lastCycle) {
+            seen.clear();
+            lastCycle = cycle;
+          }
+          const q = computeLegacyScheduledQuestion(d, category, basePool, legacyCache);
+          if (q) seen.add(q.id);
+        }
+        remaining = basePool.filter(q => !seen.has(q.id));
+        if (!remaining.length) remaining = basePool.slice();
+      }
+
+      let eligiblePool = basePool.slice();
+      for (let e = 0; e < eraDates.length; e++) {
+        const eraDate = eraDates[e];
+        const startIdx = dayKeyToIndex(eraDate);
+        const nextStartIdx = e + 1 < eraDates.length ? dayKeyToIndex(eraDates[e + 1]) : Infinity;
+        const added = eraAdditions.get(eraDate) || [];
+        eligiblePool = eligiblePool.concat(added).sort((a, b) => a.id.localeCompare(b.id));
+        const initialCandidates = remaining.concat(added).sort((a, b) => a.id.localeCompare(b.id));
+        const initialDeck = shuffleDeterministic(
+          initialCandidates.length ? initialCandidates : eligiblePool,
+          `h2-daily-math:${category}:era:${eraDate}:0`
+        );
+        const subCycles = new Map();
+        const getSubDeck = (subCycle) => {
+          let sd = subCycles.get(subCycle);
+          if (!sd) {
+            sd = shuffleDeterministic(eligiblePool, `h2-daily-math:${category}:era:${eraDate}:${subCycle}`);
+            subCycles.set(subCycle, sd);
+          }
+          return sd;
+        };
+        eras.push({ eraDate, startIdx, nextStartIdx, eligiblePool, initialDeck, getSubDeck });
+
+        if (nextStartIdx !== Infinity && eligiblePool.length > 0) {
+          const eraLen = nextStartIdx - startIdx;
+          if (eraLen < initialDeck.length) {
+            remaining = initialDeck.slice(eraLen);
+          } else {
+            const afterInitial = eraLen - initialDeck.length;
+            const subOffset = afterInitial % eligiblePool.length;
+            if (subOffset === 0) {
+              remaining = eligiblePool.slice();
+            } else {
+              const subCycle = Math.floor(afterInitial / eligiblePool.length) + 1;
+              remaining = getSubDeck(subCycle).slice(subOffset);
+            }
+          }
+        }
+      }
+    }
+
+    return { basePool, eraDates, legacyCache, eras };
+  }
+
+  function computeScheduledQuestion(dayKey, category, opts = null) {
+    const questions = (opts && opts.questions) || window.H2_QUESTIONS;
+    const releases = opts && "releases" in opts ? opts.releases : window.H2_DAILY_RELEASES;
+    let ctx;
+    if (!opts) {
+      const relKey = Array.isArray(releases)
+        ? releases.map(r => `${r?.from || ""}:${r?.year || ""}:${(r?.schools || []).join(",")}:${(r?.ids || []).join(",")}`).join("|")
+        : "";
+      const cacheKey = `${category}:${questions.length}:${relKey}`;
+      ctx = eraScheduleCache.get(cacheKey);
+      if (!ctx) {
+        ctx = buildEraScheduleContext(category, questions, releases);
+        eraScheduleCache.set(cacheKey, ctx);
+      }
+    } else {
+      ctx = buildEraScheduleContext(category, questions, releases);
+    }
+
+    const targetIdx = dayKeyToIndex(dayKey);
+    if (!ctx.eras.length || dayKey < ctx.eraDates[0]) {
+      return computeLegacyScheduledQuestion(targetIdx, category, ctx.basePool, ctx.legacyCache);
+    }
+
+    for (const era of ctx.eras) {
+      if (targetIdx < era.nextStartIdx) {
+        if (!era.eligiblePool.length) return null;
+        const offset = targetIdx - era.startIdx;
+        if (offset < era.initialDeck.length) {
+          return era.initialDeck[offset];
+        }
+        const afterInitial = offset - era.initialDeck.length;
+        const subCycle = Math.floor(afterInitial / era.eligiblePool.length) + 1;
+        const subOffset = afterInitial % era.eligiblePool.length;
+        return era.getSubDeck(subCycle)[subOffset];
+      }
+    }
+    return null;
+  }
+
   function getDailyQuestion(dayKey, category) {
-    const pool = getCategoryPool(category);
-    const chosen = computeScheduledQuestion(dayKey, category, pool);
+    const chosen = computeScheduledQuestion(dayKey, category);
     if (!chosen) return null;
     const dayRec = getDayRecord(dayKey);
     if (dayRec[category]?.questionId) {
-      const found = pool.find(q => q.id === dayRec[category].questionId);
+      const found = window.H2_QUESTIONS.find(q => q.id === dayRec[category].questionId && q.category === category);
       if (found) {
         // Keep past days and any in-progress/completed attempt intact;
         // auto-resync today's untouched question if new banks changed the global schedule.
@@ -867,7 +1028,7 @@
           continue;
         }
       }
-      const scheduled = computeScheduledQuestion(dk, q.category, pool);
+      const scheduled = computeScheduledQuestion(dk, q.category);
       if (scheduled && scheduled.id === q.id) {
         return {
           dayKey: dk,
@@ -5597,6 +5758,8 @@
     getSGTNow,
     getStudyDayKey,
     getMsUntilNext6AM,
+    getQuestionDailyFrom,
+    computeScheduledQuestion,
     sanitizeBackupState,
     mergeSyncState
   };

@@ -43,10 +43,14 @@ globalThis.H2_BANK_FILES = [
   "banks/2026/dhs-p2.js",
   "banks/2026/ejc-p1.js",
   "banks/2026/ejc-p2.js",
+  "banks/2026/hci-p1.js",
+  "banks/2026/hci-p2.js",
   "banks/2026/jpjc-p1.js",
   "banks/2026/jpjc-p2.js",
   "banks/2026/mi-p1.js",
   "banks/2026/mi-p2.js",
+  "banks/2026/njc-p1.js",
+  "banks/2026/njc-p2.js",
   "banks/2026/nyjc-p1.js",
   "banks/2026/nyjc-p2.js",
   "banks/2026/ri-p1.js",
@@ -63,4 +67,11 @@ globalThis.H2_BANK_FILES = [
   "banks/2026/vjc-p2.js",
   "banks/2026/yijc-p1.js",
   "banks/2026/yijc-p2.js"
+];
+
+// Papers added after initial launch (2026-11-25) only enter the Daily rotation
+// starting on their `from` study day (6:00 AM SGT), keeping every earlier day frozen.
+// Matchers: `year` (number), optional `schools` (string[]), optional `ids` (string[]).
+globalThis.H2_DAILY_RELEASES = [
+  { from: "2026-12-11", year: 2026, schools: ["HCI", "NJC"] }
 ];
