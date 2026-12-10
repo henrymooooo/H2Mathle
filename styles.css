@@ -3027,7 +3027,8 @@ summary:focus-visible {
   white-space: nowrap;
 }
 
-.vl-root .param-group select {
+.vl-root .param-group select,
+.vl-root .param-group input[type="text"] {
   font-family: var(--ui);
   font-size: 12.5px;
   padding: 4px 8px;
@@ -3035,6 +3036,23 @@ summary:focus-visible {
   border: 1px solid var(--rule-strong);
   background: var(--paper);
   color: var(--ink);
+}
+
+.vl-root .param-group input[type="text"].eq-input {
+  font-family: var(--mono);
+  width: 145px;
+}
+
+.vl-root .param-group input[type="text"].bound-input {
+  font-family: var(--mono);
+  width: 68px;
+}
+
+.vl-root .custom-eq-err {
+  font-family: var(--ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rose, #be123c);
 }
 
 .vl-root .param-group input[type="range"] {

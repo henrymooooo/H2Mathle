@@ -68,6 +68,102 @@
     }
   }
 
+  function normalizeCustomExpr(raw) {
+    return String(raw ?? "").trim()
+      .replace(/^\s*(?:[a-z]\s*\(\s*[xy]\s*\)|[xy])\s*=\s*/i, "")
+      .replace(/−/g, "-")
+      .replace(/[×·]/g, "*")
+      .replace(/√\(/g, "sqrt(")
+      .replace(/√(\d+(?:\.\d+)?)/g, "sqrt($1)")
+      .replace(/√([xy])/gi, "sqrt($1)");
+  }
+
+  function compileVarExpr(raw, varName = "x") {
+    const expr = normalizeCustomExpr(raw);
+    if (!expr) return { ok: false, error: "Enter an expression" };
+    const evalNum = root.H2GC && root.H2GC.math && root.H2GC.math.evalNumExpr;
+    if (typeof evalNum === "function") {
+      try {
+        evalNum(expr, { [varName]: 1.25 }, false);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Invalid expression";
+        if (!/Domain error|Division by zero/i.test(msg)) {
+          return { ok: false, error: msg };
+        }
+      }
+      const fn = (v) => {
+        try {
+          const out = evalNum(expr, { [varName]: v }, false);
+          return typeof out === "number" && Number.isFinite(out) ? out : NaN;
+        } catch (_) {
+          return NaN;
+        }
+      };
+      return { ok: true, expr, fn };
+    }
+    // Fallback if H2GC is unavailable
+    const cleaned = expr.toLowerCase().replace(/\s+/g, "").replace(/π/g, "pi");
+    if (!/^[0-9+\-*/^().,a-z]+$/.test(cleaned)) {
+      return { ok: false, error: "Invalid characters" };
+    }
+    try {
+      const js = cleaned
+        .replace(/(\d)([a-z(])/g, "$1*$2")
+        .replace(/\)(pi|e|sqrt|ln|exp|sin|cos|tan|abs|[a-z]|\d)/g, ")*$1")
+        .replace(/\bpi\b/g, "Math.PI")
+        .replace(/\be\b/g, "Math.E")
+        .replace(/\bsqrt\(/g, "Math.sqrt(")
+        .replace(/\bln\(/g, "Math.log(")
+        .replace(/\bexp\(/g, "Math.exp(")
+        .replace(/\bsin\(/g, "Math.sin(")
+        .replace(/\bcos\(/g, "Math.cos(")
+        .replace(/\btan\(/g, "Math.tan(")
+        .replace(/\babs\(/g, "Math.abs(")
+        .replace(/\^/g, "**");
+      const rawFn = Function(varName, `"use strict"; return (${js});`);
+      rawFn(1.25);
+      const fn = (v) => {
+        try {
+          const out = rawFn(v);
+          return typeof out === "number" && Number.isFinite(out) ? out : NaN;
+        } catch (_) {
+          return NaN;
+        }
+      };
+      return { ok: true, expr, fn };
+    } catch (_) {
+      return { ok: false, error: "Invalid expression" };
+    }
+  }
+
+  function evalCustomNumber(raw) {
+    const evalNum = root.H2GC && root.H2GC.math && root.H2GC.math.evalNumExpr;
+    if (typeof evalNum === "function") {
+      try {
+        const s = normalizeCustomExpr(raw);
+        if (!s) return NaN;
+        const val = evalNum(s, {}, false);
+        return typeof val === "number" && Number.isFinite(val) ? val : NaN;
+      } catch (_) {
+        return NaN;
+      }
+    }
+    return evalMathInput(raw);
+  }
+
+  function exprToTex(raw) {
+    const s = normalizeCustomExpr(raw);
+    if (!s) return "";
+    return s
+      .replace(/\bpi\b/gi, "\\pi")
+      .replace(/\*/g, "\\cdot ")
+      .replace(/sqrt\(([^()]+)\)/gi, "\\sqrt{$1}")
+      .replace(/\bln\(/gi, "\\ln(")
+      .replace(/\bsin\(/gi, "\\sin(")
+      .replace(/\bcos\(/gi, "\\cos(")
+      .replace(/\btan\(/gi, "\\tan(");
+  }
+
   function fmtClean(n, dp = 2) {
     if (!Number.isFinite(n)) return "n/a";
     const r = Math.abs(n) < 1e-9 ? 0 : n;
@@ -291,6 +387,9 @@
     renderTexString,
     renderMathMarkup,
     evalMathInput,
+    compileVarExpr,
+    evalCustomNumber,
+    exprToTex,
     fmtClean,
     fmtPi,
     fmtRadPi,

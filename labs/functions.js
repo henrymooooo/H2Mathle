@@ -4,8 +4,98 @@
   const L = (typeof window !== "undefined" ? window : globalThis).H2Labs;
   const {
     TAU, renderTexString, renderMathMarkup, evalMathInput,
+    compileVarExpr, exprToTex,
     fmtClean, fitCanvas, drawArrowHead, drawLabelPill
   } = L;
+
+  function findNumericHits(fn, dir, cut, c, xMin = -6, xMax = 6) {
+    const hits = [];
+    const N = 240;
+    const inDom = (x) => dir === "all" || (dir === "ge" ? x >= cut : x <= cut);
+    let prevX = NaN, prevD = NaN;
+    for (let i = 0; i <= N; i++) {
+      const x = xMin + ((xMax - xMin) * i) / N;
+      if (!inDom(x)) { prevX = NaN; prevD = NaN; continue; }
+      const y = fn(x);
+      if (!Number.isFinite(y)) { prevX = NaN; prevD = NaN; continue; }
+      const d = y - c;
+      if (Math.abs(d) < 1e-4) {
+        if (!hits.length || Math.abs(hits[hits.length - 1] - x) > 0.08) hits.push(x);
+      } else if (Number.isFinite(prevD) && prevD * d < 0 && Math.abs(prevD - d) < 8) {
+        let lo = prevX, hi = x, dLo = prevD;
+        for (let k = 0; k < 20; k++) {
+          const mid = 0.5 * (lo + hi);
+          const ym = fn(mid);
+          if (!Number.isFinite(ym)) break;
+          const dm = ym - c;
+          if (dLo * dm <= 0) hi = mid;
+          else { lo = mid; dLo = dm; }
+        }
+        hits.push(0.5 * (lo + hi));
+      }
+      prevX = x; prevD = d;
+    }
+    return hits;
+  }
+
+  function checkNumericOneToOne(fn, dir, cut, xMin = -6, xMax = 6) {
+    const N = 160;
+    const inDom = (x) => dir === "all" || (dir === "ge" ? x >= cut : x <= cut);
+    let trend = 0;
+    let prevY = NaN;
+    for (let i = 0; i <= N; i++) {
+      const x = xMin + ((xMax - xMin) * i) / N;
+      if (!inDom(x)) { prevY = NaN; continue; }
+      const y = fn(x);
+      if (!Number.isFinite(y)) { prevY = NaN; continue; }
+      if (Number.isFinite(prevY)) {
+        const dy = y - prevY;
+        if (Math.abs(dy) > 1e-4 && Math.abs(dy) < 6) {
+          const s = dy > 0 ? 1 : -1;
+          if (trend === 0) trend = s;
+          else if (trend !== s) return false;
+        }
+      }
+      prevY = y;
+    }
+    return true;
+  }
+
+  function evalCustomCompositeModel(gExpr, a, b, fExpr) {
+    const cg = compileVarExpr(gExpr, "x");
+    if (!cg.ok) return { valid: false, error: `g(x): ${cg.error}` };
+    const cf = compileVarExpr(fExpr, "x");
+    if (!cf.ok) return { valid: false, error: `f(x): ${cf.error}` };
+
+    let rMin = Infinity, rMax = -Infinity;
+    const N = 120;
+    for (let i = 0; i <= N; i++) {
+      const x = a + ((b - a) * i) / N;
+      const y = cg.fn(x);
+      if (!Number.isFinite(y)) return { valid: false, error: `g(x) undefined near x = ${fmtClean(x, 2)}` };
+      rMin = Math.min(rMin, y);
+      rMax = Math.max(rMax, y);
+    }
+
+    let exists = true;
+    let fgMin = Infinity, fgMax = -Infinity;
+    for (let i = 0; i <= 100; i++) {
+      const u = rMin + ((rMax - rMin) * i) / 100;
+      const z = cf.fn(u);
+      if (!Number.isFinite(z)) { exists = false; break; }
+      fgMin = Math.min(fgMin, z);
+      fgMax = Math.max(fgMax, z);
+    }
+    return {
+      valid: true,
+      gFn: cg.fn,
+      fFn: cf.fn,
+      gTex: exprToTex(cg.expr),
+      fTex: exprToTex(cf.expr),
+      rMin, rMax, exists,
+      rfgStr: exists ? `[${fgMin.toFixed(2)}, ${fgMax.toFixed(2)}]` : "Undefined"
+    };
+  }
 
   function evalInvFunc(kind, h, k, x) {
     if (kind === "quad") return (x - h) * (x - h) + k;
@@ -100,6 +190,10 @@
             <button type="button" class="seg-btn" data-fn-mode="composite"><span>2. Composite fg existence (R<sub>g</sub> &sube; D<sub>f</sub>)</span></button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label class="toggle-check">
+              <input type="checkbox" id="fn-custom-toggle" />
+              <span>Custom equations</span>
+            </label>
             <button type="button" class="btn" id="fn-randomize">Randomize</button>
             <button type="button" class="btn sm" id="fn-reset">Reset</button>
           </div>
@@ -173,6 +267,10 @@
 
     const state = {
       mode: "inverse",
+      customMode: false,
+      customInvExpr: "(x - 1.5)^2 - 1",
+      customCompG: "x^2 + 0.5",
+      customCompF: "ln(x - 1)",
       inverse: {
         kind: "quad", // "quad" | "rat" | "abs"
         h: 1.5,
@@ -194,6 +292,7 @@
 
     const el = {
       modeBtns: [...container.querySelectorAll("[data-fn-mode]")],
+      customToggle: container.querySelector("#fn-custom-toggle"),
       randomize: container.querySelector("#fn-randomize"),
       reset: container.querySelector("#fn-reset"),
       paramStrip: container.querySelector("#fn-param-strip"),
@@ -273,13 +372,20 @@
       ctx.beginPath(); ctx.moveTo(T.toX(-mLim), T.toY(-mLim)); ctx.lineTo(T.toX(mLim), T.toY(mLim)); ctx.stroke();
       ctx.restore();
 
-      if (st.kind === "rat") {
+      if (!state.customMode && st.kind === "rat") {
         ctx.save();
         ctx.strokeStyle = "rgba(190, 18, 60, 0.35)";
         ctx.setLineDash([4, 4]);
         ctx.beginPath(); ctx.moveTo(T.toX(st.h), 8); ctx.lineTo(T.toX(st.h), h - 8); ctx.stroke();
         ctx.restore();
       }
+
+      const customComp = state.customMode ? compileVarExpr(state.customInvExpr, "x") : null;
+      if (state.customMode && !customComp.ok) return;
+      const evalFn = state.customMode ? customComp.fn : (x) => evalInvFunc(st.kind, st.h, st.k, x);
+      const inDomFn = state.customMode
+        ? (x) => st.dir === "all" || (st.dir === "ge" ? x >= st.cut : x <= st.cut)
+        : (x) => inRestrictedDomain(st.dir, st.cut, st.h, st.kind, x);
 
       // Draw unrestricted f faded, restricted f solid teal
       const drawBranch = (filterIn, color, width, dash = null) => {
@@ -293,8 +399,8 @@
         ctx.beginPath();
         for (let i = 0; i <= N; i++) {
           const x = -T.rangeX + ((2 * T.rangeX) * i) / N;
-          const inside = inRestrictedDomain(st.dir, st.cut, st.h, st.kind, x);
-          const y = evalInvFunc(st.kind, st.h, st.k, x);
+          const inside = inDomFn(x);
+          const y = evalFn(x);
           if (inside !== filterIn || !Number.isFinite(y) || Math.abs(y) > T.rangeY + 1.5 || (Number.isFinite(prevY) && Math.abs(y - prevY) > 6)) {
             down = false; prevY = y; continue;
           }
@@ -310,7 +416,9 @@
       drawBranch(true, "#0d9488", 2.7);
 
       // Draw inverse f^-1 by reflecting (x, y) -> (y, x) when 1-to-1
-      const oneOne = isOneToOne(st.kind, st.h, st.dir, st.cut);
+      const oneOne = state.customMode
+        ? checkNumericOneToOne(evalFn, st.dir, st.cut, -T.rangeX, T.rangeX)
+        : isOneToOne(st.kind, st.h, st.dir, st.cut);
       if (oneOne && st.showInverse) {
         ctx.save();
         ctx.strokeStyle = "#c27803";
@@ -321,8 +429,8 @@
         ctx.beginPath();
         for (let i = 0; i <= N; i++) {
           const x = -T.rangeX + ((2 * T.rangeX) * i) / N;
-          if (!inRestrictedDomain(st.dir, st.cut, st.h, st.kind, x)) { down = false; prevX = NaN; continue; }
-          const y = evalInvFunc(st.kind, st.h, st.k, x);
+          if (!inDomFn(x)) { down = false; prevX = NaN; continue; }
+          const y = evalFn(x);
           if (!Number.isFinite(y) || Math.abs(y) > T.rangeX + 1.5 || Math.abs(x) > T.rangeY + 1.5 || (Number.isFinite(prevX) && Math.abs(y - prevX) > 6)) {
             down = false; prevX = y; continue;
           }
@@ -336,7 +444,9 @@
       }
 
       // Horizontal test line y = c
-      const hits = countHorizontalIntersections(st.kind, st.h, st.k, st.dir, st.cut, st.cLine);
+      const hits = state.customMode
+        ? findNumericHits(evalFn, st.dir, st.cut, st.cLine, -T.rangeX, T.rangeX)
+        : countHorizontalIntersections(st.kind, st.h, st.k, st.dir, st.cut, st.cLine);
       ctx.save();
       ctx.strokeStyle = hits.length > 1 ? "#be123c" : "#1e3a5f";
       ctx.lineWidth = 1.6;
@@ -357,7 +467,10 @@
 
     function drawComposite(ctx, w, h) {
       const st = state.composite;
-      const mod = evalCompositeModel(st.gKind, st.a, st.b, st.c, st.fKind, st.p);
+      const mod = state.customMode
+        ? evalCustomCompositeModel(state.customCompG, st.a, st.b, state.customCompF)
+        : evalCompositeModel(st.gKind, st.a, st.b, st.c, st.fKind, st.p);
+      if (state.customMode && !mod.valid) return;
 
       // Top 62%: graph of y = g(x) on [-4, 4]
       const splitY = Math.round(h * 0.62);
@@ -424,8 +537,8 @@
       ctx.strokeStyle = "#e2ddd2";
       ctx.beginPath(); ctx.moveTo(16, splitY); ctx.lineTo(w - 16, splitY); ctx.stroke();
 
-      const uMin = Math.min(-3, Math.floor(Math.min(mod.rMin, st.p) - 1));
-      const uMax = Math.max(8, Math.ceil(Math.max(mod.rMax, st.p) + 2));
+      const uMin = Math.min(-3, Math.floor(mod.rMin - 1), state.customMode ? -3 : Math.floor(st.p - 1));
+      const uMax = Math.max(8, Math.ceil(mod.rMax + 2), state.customMode ? 8 : Math.ceil(st.p + 2));
       const toU = (u) => padL + ((u - uMin) / (uMax - uMin)) * plotW;
 
       const row1Y = splitY + 46;
@@ -442,16 +555,30 @@
 
       ctx.strokeStyle = "#1e3a5f";
       ctx.lineWidth = 6;
-      if (st.fKind === "ln" || st.fKind === "sqrt") {
+      if (state.customMode) {
+        const NS = 160;
+        let down = false;
+        ctx.beginPath();
+        for (let i = 0; i <= NS; i++) {
+          const u = uMin + ((uMax - uMin) * i) / NS;
+          const ok = Number.isFinite(mod.fFn(u));
+          if (ok && !down) { ctx.moveTo(toU(u), row1Y); down = true; }
+          else if (ok && down) { ctx.lineTo(toU(u), row1Y); }
+          else if (!ok) { down = false; }
+        }
+        ctx.stroke();
+      } else if (st.fKind === "ln" || st.fKind === "sqrt") {
         ctx.beginPath(); ctx.moveTo(toU(st.p), row1Y); ctx.lineTo(w - padR, row1Y); ctx.stroke();
       } else {
         ctx.beginPath(); ctx.moveTo(padL, row1Y); ctx.lineTo(toU(st.p) - 4, row1Y); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(toU(st.p) + 4, row1Y); ctx.lineTo(w - padR, row1Y); ctx.stroke();
       }
-      ctx.fillStyle = st.fKind === "sqrt" ? "#1e3a5f" : "#fffefb";
-      ctx.strokeStyle = "#1e3a5f";
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(toU(st.p), row1Y, 5, 0, TAU); ctx.fill(); ctx.stroke();
+      if (!state.customMode) {
+        ctx.fillStyle = st.fKind === "sqrt" ? "#1e3a5f" : "#fffefb";
+        ctx.strokeStyle = "#1e3a5f";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(toU(st.p), row1Y, 5, 0, TAU); ctx.fill(); ctx.stroke();
+      }
 
       // R_g bar
       ctx.fillStyle = mod.exists ? "#2c6e4f" : "#be123c";
@@ -494,20 +621,30 @@
 
     function renderControls() {
       el.modeBtns.forEach((b) => b.classList.toggle("active", b.dataset.fnMode === state.mode));
+      el.customToggle.checked = state.customMode;
+      el.randomize.style.display = state.customMode ? "none" : "";
 
       if (state.mode === "inverse") {
         const st = state.inverse;
         el.paramStrip.innerHTML = `
-          <div class="param-group">
-            <label for="fn-kind">Function f</label>
-            <select id="fn-kind">
-              <option value="quad" ${st.kind === "quad" ? "selected" : ""}>Quadratic (x - h)² + k</option>
-              <option value="rat" ${st.kind === "rat" ? "selected" : ""}>Rational 4/(x - h)²</option>
-              <option value="abs" ${st.kind === "abs" ? "selected" : ""}>Modulus |x - h| + k</option>
-            </select>
-          </div>
-          ${buildSlider("fn-h", "h", -2, 4, 0.5, st.h)}
-          ${st.kind === "rat" ? "" : buildSlider("fn-k", "k", -2, 2, 0.5, st.k)}
+          ${state.customMode ? `
+            <div class="param-group">
+              <label for="fn-custom-inv">f(x) =</label>
+              <input type="text" class="eq-input" id="fn-custom-inv" value="${L.escapeHtml(state.customInvExpr)}" />
+              <span class="custom-eq-err" id="fn-custom-err"></span>
+            </div>
+          ` : `
+            <div class="param-group">
+              <label for="fn-kind">Function f</label>
+              <select id="fn-kind">
+                <option value="quad" ${st.kind === "quad" ? "selected" : ""}>Quadratic (x - h)² + k</option>
+                <option value="rat" ${st.kind === "rat" ? "selected" : ""}>Rational 4/(x - h)²</option>
+                <option value="abs" ${st.kind === "abs" ? "selected" : ""}>Modulus |x - h| + k</option>
+              </select>
+            </div>
+            ${buildSlider("fn-h", "h", -2, 4, 0.5, st.h)}
+            ${st.kind === "rat" ? "" : buildSlider("fn-k", "k", -2, 2, 0.5, st.k)}
+          `}
           <div class="param-group">
             <label for="fn-dir">Domain</label>
             <select id="fn-dir">
@@ -517,28 +654,47 @@
             </select>
           </div>
           ${st.dir === "all" ? "" : buildSlider("fn-cut", "cut", -2, 5, 0.5, st.cut)}
-          <button type="button" class="btn sm" id="fn-snap-11">Snap largest 1-1 domain</button>
+          ${state.customMode ? "" : `<button type="button" class="btn sm" id="fn-snap-11">Snap largest 1-1 domain</button>`}
         `;
         el.headerControls.innerHTML = `
           <label class="toggle-check"><input type="checkbox" id="fn-tg-inv" ${st.showInverse ? "checked" : ""}/><span>Show f<sup>&minus;1</sup></span></label>
         `;
         el.headerControls.querySelector("#fn-tg-inv").onchange = (e) => { st.showInverse = e.target.checked; renderDynamic(); };
-        container.querySelector("#fn-kind").onchange = (e) => { st.kind = e.target.value; renderAll(); };
         container.querySelector("#fn-dir").onchange = (e) => { st.dir = e.target.value; renderAll(); };
-        container.querySelector("#fn-snap-11").onclick = () => {
-          if (st.dir === "all") st.dir = "ge";
-          st.cut = st.h;
-          renderAll();
-        };
-        const hInp = container.querySelector("#fn-h");
-        hInp.oninput = () => { st.h = parseFloat(hInp.value); container.querySelector("#fn-h-val").textContent = fmtClean(st.h, 2); renderDynamic(); };
-        const kInp = container.querySelector("#fn-k");
-        if (kInp) kInp.oninput = () => { st.k = parseFloat(kInp.value); container.querySelector("#fn-k-val").textContent = fmtClean(st.k, 2); renderDynamic(); };
+        if (state.customMode) {
+          container.querySelector("#fn-custom-inv").oninput = (e) => {
+            state.customInvExpr = e.target.value;
+            renderDynamic();
+          };
+        } else {
+          container.querySelector("#fn-kind").onchange = (e) => { st.kind = e.target.value; renderAll(); };
+          container.querySelector("#fn-snap-11").onclick = () => {
+            if (st.dir === "all") st.dir = "ge";
+            st.cut = st.h;
+            renderAll();
+          };
+          const hInp = container.querySelector("#fn-h");
+          hInp.oninput = () => { st.h = parseFloat(hInp.value); container.querySelector("#fn-h-val").textContent = fmtClean(st.h, 2); renderDynamic(); };
+          const kInp = container.querySelector("#fn-k");
+          if (kInp) kInp.oninput = () => { st.k = parseFloat(kInp.value); container.querySelector("#fn-k-val").textContent = fmtClean(st.k, 2); renderDynamic(); };
+        }
         const cInp = container.querySelector("#fn-cut");
         if (cInp) cInp.oninput = () => { st.cut = parseFloat(cInp.value); container.querySelector("#fn-cut-val").textContent = fmtClean(st.cut, 2); renderDynamic(); };
       } else {
         const st = state.composite;
-        el.paramStrip.innerHTML = `
+        el.paramStrip.innerHTML = state.customMode ? `
+          <div class="param-group">
+            <label for="fn-custom-g">g(x) =</label>
+            <input type="text" class="eq-input" id="fn-custom-g" value="${L.escapeHtml(state.customCompG)}" />
+          </div>
+          ${buildSlider("fn-a", "D<sub>g</sub> min a", -3, 1.5, 0.5, st.a)}
+          ${buildSlider("fn-b", "D<sub>g</sub> max b", -1, 3, 0.5, st.b)}
+          <div class="param-group">
+            <label for="fn-custom-f">f(x) =</label>
+            <input type="text" class="eq-input" id="fn-custom-f" value="${L.escapeHtml(state.customCompF)}" />
+          </div>
+          <span class="custom-eq-err" id="fn-custom-err"></span>
+        ` : `
           <div class="param-group">
             <label for="fn-gkind">Inner g(x)</label>
             <select id="fn-gkind">
@@ -561,8 +717,6 @@
           ${buildSlider("fn-p", "f bound p", -2, 4, 0.5, st.p)}
         `;
         el.headerControls.innerHTML = "";
-        container.querySelector("#fn-gkind").onchange = (e) => { st.gKind = e.target.value; renderDynamic(); };
-        container.querySelector("#fn-fkind").onchange = (e) => { st.fKind = e.target.value; renderDynamic(); };
         const bind = (id, key, clampFn) => {
           const inp = container.querySelector(`#${id}`);
           inp.oninput = () => {
@@ -574,16 +728,36 @@
         };
         bind("fn-a", "a", () => { if (st.a >= st.b) st.b = Math.min(3, st.a + 0.5); });
         bind("fn-b", "b", () => { if (st.b <= st.a) st.a = Math.max(-3, st.b - 0.5); });
-        bind("fn-c", "c");
-        bind("fn-p", "p");
+        if (state.customMode) {
+          container.querySelector("#fn-custom-g").oninput = (e) => { state.customCompG = e.target.value; renderDynamic(); };
+          container.querySelector("#fn-custom-f").oninput = (e) => { state.customCompF = e.target.value; renderDynamic(); };
+        } else {
+          container.querySelector("#fn-gkind").onchange = (e) => { st.gKind = e.target.value; renderDynamic(); };
+          container.querySelector("#fn-fkind").onchange = (e) => { st.fKind = e.target.value; renderDynamic(); };
+          bind("fn-c", "c");
+          bind("fn-p", "p");
+        }
       }
     }
 
     function renderMath() {
+      const errEl = container.querySelector("#fn-custom-err");
       if (state.mode === "inverse") {
         const st = state.inverse;
-        const oneOne = isOneToOne(st.kind, st.h, st.dir, st.cut);
-        const hits = countHorizontalIntersections(st.kind, st.h, st.k, st.dir, st.cut, st.cLine);
+        const customComp = state.customMode ? compileVarExpr(state.customInvExpr, "x") : null;
+        if (errEl) errEl.textContent = state.customMode && !customComp.ok ? customComp.error : "";
+        if (state.customMode && !customComp.ok) {
+          el.statusBadge.textContent = "Check equation";
+          el.katexMain.innerHTML = "";
+          el.katexDetail.innerHTML = "";
+          return;
+        }
+        const oneOne = state.customMode
+          ? checkNumericOneToOne(customComp.fn, st.dir, st.cut)
+          : isOneToOne(st.kind, st.h, st.dir, st.cut);
+        const hits = state.customMode
+          ? findNumericHits(customComp.fn, st.dir, st.cut, st.cLine)
+          : countHorizontalIntersections(st.kind, st.h, st.k, st.dir, st.cut, st.cLine);
 
         el.badgeMode.textContent = oneOne ? "One-to-one (f⁻¹ exists)" : "Not one-to-one";
         el.canvasTitle.textContent = "Horizontal line test and reflection in y = x";
@@ -612,11 +786,13 @@
           renderDynamic();
         };
 
-        const fTex = st.kind === "quad"
-          ? `f(x) = (x - ${fmtClean(st.h, 1)})^2 ${st.k >= 0 ? "+" : "-"} ${fmtClean(Math.abs(st.k), 1)}`
-          : st.kind === "rat"
-            ? `f(x) = \\frac{4}{(x - ${fmtClean(st.h, 1)})^2}`
-            : `f(x) = |x - ${fmtClean(st.h, 1)}| ${st.k >= 0 ? "+" : "-"} ${fmtClean(Math.abs(st.k), 1)}`;
+        const fTex = state.customMode
+          ? `f(x) = ${exprToTex(customComp.expr)}`
+          : (st.kind === "quad"
+            ? `f(x) = (x - ${fmtClean(st.h, 1)})^2 ${st.k >= 0 ? "+" : "-"} ${fmtClean(Math.abs(st.k), 1)}`
+            : st.kind === "rat"
+              ? `f(x) = \\frac{4}{(x - ${fmtClean(st.h, 1)})^2}`
+              : `f(x) = |x - ${fmtClean(st.h, 1)}| ${st.k >= 0 ? "+" : "-"} ${fmtClean(Math.abs(st.k), 1)}`);
         const domTex = st.dir === "all"
           ? "x \\in \\mathbb{R}"
           : st.dir === "ge"
@@ -632,7 +808,16 @@
           : `Because a horizontal line cuts both sides of <em>x = ${fmtClean(st.h, 1)}</em>, two inputs share the same output. Restrict the domain at or past <em>x = ${fmtClean(st.h, 1)}</em> (or click <strong>Snap largest 1-1 domain</strong>).`;
       } else {
         const st = state.composite;
-        const mod = evalCompositeModel(st.gKind, st.a, st.b, st.c, st.fKind, st.p);
+        const mod = state.customMode
+          ? evalCustomCompositeModel(state.customCompG, st.a, st.b, state.customCompF)
+          : evalCompositeModel(st.gKind, st.a, st.b, st.c, st.fKind, st.p);
+        if (errEl) errEl.textContent = state.customMode && !mod.valid ? mod.error : "";
+        if (state.customMode && !mod.valid) {
+          el.statusBadge.textContent = "Check equation";
+          el.katexMain.innerHTML = "";
+          el.katexDetail.innerHTML = "";
+          return;
+        }
 
         el.badgeMode.textContent = mod.exists ? "fg exists" : "fg undefined";
         el.canvasTitle.innerHTML = "Composite fg existence: R<sub>g</sub> &sube; D<sub>f</sub>";
@@ -650,9 +835,12 @@
             <div class="mini-metric"><div class="k">R<sub>fg</sub></div><div class="v">${mod.rfgStr}</div></div>
           </div>
         `;
-        const gTex = st.gKind === "quad" ? `x^2 + ${fmtClean(st.c, 1)}` : st.gKind === "exp" ? `\\mathrm{e}^{0.4x} + ${fmtClean(st.c, 1)}` : `1.5x + ${fmtClean(st.c, 1)}`;
+        const gTex = state.customMode
+          ? mod.gTex
+          : (st.gKind === "quad" ? `x^2 + ${fmtClean(st.c, 1)}` : st.gKind === "exp" ? `\\mathrm{e}^{0.4x} + ${fmtClean(st.c, 1)}` : `1.5x + ${fmtClean(st.c, 1)}`);
+        const dfStr = state.customMode ? `D_f\\text{ of } f(x) = ${mod.fTex}` : `D_f = ${mod.dfTex}`;
         el.katexMain.innerHTML = renderTexString(
-          `g(x) = ${gTex} \\text{ on } [${fmtClean(st.a, 1)}, ${fmtClean(st.b, 1)}], \\quad D_f = ${mod.dfTex}`,
+          `g(x) = ${gTex} \\text{ on } [${fmtClean(st.a, 1)}, ${fmtClean(st.b, 1)}], \\quad ${dfStr}`,
           true
         );
         el.katexDetail.innerHTML = renderTexString(
@@ -697,6 +885,10 @@
       renderDynamic();
     });
 
+    el.customToggle.onchange = () => {
+      state.customMode = el.customToggle.checked;
+      renderAll();
+    };
     el.modeBtns.forEach((b) => { b.onclick = () => { state.mode = b.dataset.fnMode; renderAll(); }; });
 
     el.randomize.onclick = () => {
@@ -721,6 +913,11 @@
     };
 
     el.reset.onclick = () => {
+      if (state.customMode) {
+        state.customInvExpr = "(x - 1.5)^2 - 1";
+        state.customCompG = "x^2 + 0.5";
+        state.customCompF = "ln(x - 1)";
+      }
       if (state.mode === "inverse") Object.assign(state.inverse, { kind: "quad", h: 1.5, k: -1.0, dir: "ge", cut: 1.5, cLine: 1.5 });
       else Object.assign(state.composite, { gKind: "quad", a: -1.0, b: 2.0, c: 0.5, fKind: "ln", p: 1.0 });
       renderAll();
@@ -780,6 +977,12 @@
       const pass = evalCompositeModel("quad", -1, 2, 1.5, "ln", 1.0); // R_g = [1.5, 5.5], D_f = (1, inf) -> passes
       check("Lab5 composite fails when R_g spills below p", !fail.exists);
       check("Lab5 composite succeeds when R_g inside D_f", pass.exists);
+
+      const cPass = evalCustomCompositeModel("x^2 + 1.5", -1, 2, "ln(x - 1)");
+      const cFail = evalCustomCompositeModel("x^2 + 0.5", -1, 2, "ln(x - 1)");
+      check("Lab5 custom composite passes", cPass.valid && cPass.exists);
+      check("Lab5 custom composite fails when undefined", cFail.valid && !cFail.exists);
+      check("Lab5 custom 1-1 numeric check", checkNumericOneToOne((x) => (x - 1) * (x - 1), "ge", 1));
     }
   });
 })();
