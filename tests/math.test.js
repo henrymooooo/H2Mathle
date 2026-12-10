@@ -735,3 +735,104 @@ test("gc.js graph root precision and domain-boundary detection", () => {
   approx(bd.x, 0.5, 1e-12, "domain boundary x");
   assert.ok(Math.abs(bd.y) < 1e-6, `Expected domain boundary y near 0, got ${bd.y}`);
 });
+
+test("H2Grader.mergeSyncState merges days, parts, notes, and practiceSolved", () => {
+  const local = {
+    days: {
+      "2026-12-09": {
+        pure: {
+          questionId: "RI-2026-P1-Q1",
+          parts: { 0: { status: "ok", attempts: 1 } }
+        },
+        stats: null
+      },
+      "2026-12-10": {
+        pure: {
+          questionId: "HCI-2026-P1-Q2",
+          parts: {
+            0: { status: "ok", attempts: 1 },
+            1: { status: "open", attempts: 1, userInputs: ["x"] }
+          }
+        }
+      }
+    },
+    notes: {
+      "HCI-2026-P1-Q2": {
+        flaggedParts: ["(a)"],
+        flaggedAt: "2026-12-10T09:00:00Z",
+        entries: [
+          { id: "e1", kind: "mistake", part: "(a)", tags: ["Algebra"], text: "old text", updatedAt: "2026-12-10T09:00:00Z" },
+          { id: "e2", kind: "note", part: "(b)", tags: [], text: "local only", updatedAt: "2026-12-10T09:05:00Z" }
+        ]
+      }
+    },
+    practiceSolved: {
+      Q_LOCAL: { solvedAt: "2026-12-09" },
+      Q_SHARED: { solvedAt: "2026-12-08" }
+    }
+  };
+
+  const remote = {
+    days: {
+      "2026-12-08": {
+        stats: {
+          questionId: "VJC-2026-P2-Q7",
+          solveCelebrated: true,
+          solveRank: 2,
+          parts: { 0: { status: "ok", attempts: 1 } }
+        }
+      },
+      "2026-12-10": {
+        pure: {
+          questionId: "HCI-2026-P1-Q2",
+          solveCelebrated: true,
+          solveRank: 3,
+          parts: {
+            0: { status: "open", attempts: 0 },
+            1: { status: "ok", attempts: 2 },
+            2: { status: "bad", attempts: 1, revealed: true }
+          }
+        }
+      }
+    },
+    notes: {
+      "HCI-2026-P1-Q2": {
+        flaggedParts: ["(b)"],
+        flaggedAt: "2026-12-10T10:00:00Z",
+        entries: [
+          { id: "e1", kind: "mistake", part: "(a)", tags: ["Algebra", "Signs"], text: "newer text", updatedAt: "2026-12-10T10:00:00Z" },
+          { id: "e3", kind: "note", part: "(c)", tags: ["GC"], text: "remote only", updatedAt: "2026-12-10T10:05:00Z" }
+        ]
+      }
+    },
+    practiceSolved: {
+      Q_REMOTE: { solvedAt: "2026-12-10" },
+      Q_SHARED: { solvedAt: "2026-12-10" }
+    }
+  };
+
+  const merged = JSON.parse(JSON.stringify(H2Grader.mergeSyncState(local, remote)));
+  assert.deepEqual(Object.keys(merged.days).sort(), ["2026-12-08", "2026-12-09", "2026-12-10"]);
+  assert.equal(merged.days["2026-12-08"].stats.questionId, "VJC-2026-P2-Q7");
+  assert.equal(merged.days["2026-12-09"].pure.questionId, "RI-2026-P1-Q1");
+
+  const dec10Pure = merged.days["2026-12-10"].pure;
+  assert.equal(dec10Pure.parts[0].status, "ok");
+  assert.equal(dec10Pure.parts[1].status, "ok");
+  assert.equal(dec10Pure.parts[2].status, "bad");
+  assert.equal(dec10Pure.parts[2].revealed, true);
+  assert.equal(dec10Pure.solveCelebrated, true);
+  assert.equal(dec10Pure.solveRank, 3);
+
+  const note = merged.notes["HCI-2026-P1-Q2"];
+  assert.deepEqual(note.flaggedParts, ["(a)", "(b)"]);
+  assert.equal(note.flaggedAt, "2026-12-10T10:00:00Z");
+  assert.deepEqual(note.entries.map(e => e.id), ["e1", "e2", "e3"]);
+  assert.equal(note.entries.find(e => e.id === "e1").text, "newer text");
+
+  assert.deepEqual(merged.practiceSolved, {
+    Q_LOCAL: { solvedAt: "2026-12-09" },
+    Q_SHARED: { solvedAt: "2026-12-10" },
+    Q_REMOTE: { solvedAt: "2026-12-10" }
+  });
+});

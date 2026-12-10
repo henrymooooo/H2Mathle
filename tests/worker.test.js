@@ -154,3 +154,248 @@ test("worker /health, origin/validation checks, daily solve rank, admin auth, an
   );
   assert.equal(removedRoute.status, 404);
 });
+
+test("worker /v1/sync auth, cors, optimistic versioning, validation, and auto-table creation", async () => {
+  const { default: worker } = await import("../worker/worker.js");
+
+  function createSyncMockDb({ missingTableInitially = false } = {}) {
+    let tableExists = !missingTableInitially;
+    let row = null;
+    let createdCount = 0;
+
+    return {
+      get createdCount() {
+        return createdCount;
+      },
+      prepare(sql) {
+        return {
+          bind(...args) {
+            return { sql, args };
+          }
+        };
+      },
+      async batch(stmts) {
+        const results = [];
+        for (const s of stmts) {
+          if (s.sql.startsWith("CREATE TABLE IF NOT EXISTS owner_sync")) {
+            tableExists = true;
+            createdCount++;
+            results.push({ results: [], meta: { changes: 0 } });
+            continue;
+          }
+          if (!tableExists) {
+            throw new Error("no such table: owner_sync");
+          }
+          if (s.sql.startsWith("SELECT version, payload, updated_at FROM owner_sync")) {
+            results.push({ results: row ? [{ ...row }] : [] });
+          } else if (s.sql.startsWith("INSERT OR IGNORE INTO owner_sync")) {
+            if (!row) {
+              row = { version: 1, payload: s.args[0], updated_at: s.args[1] };
+              results.push({ results: [], meta: { changes: 1 } });
+            } else {
+              results.push({ results: [], meta: { changes: 0 } });
+            }
+          } else if (s.sql.startsWith("UPDATE owner_sync SET version = version + 1")) {
+            if (row && row.version === s.args[2]) {
+              row = { version: row.version + 1, payload: s.args[0], updated_at: s.args[1] };
+              results.push({ results: [], meta: { changes: 1 } });
+            } else {
+              results.push({ results: [], meta: { changes: 0 } });
+            }
+          } else {
+            results.push({ results: [] });
+          }
+        }
+        return results;
+      }
+    };
+  }
+
+  const optAllowed = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "OPTIONS",
+      headers: { Origin: "https://h2mathle.com" }
+    }),
+    makeEnv()
+  );
+  assert.equal(optAllowed.status, 204);
+  assert.equal(optAllowed.headers.get("Access-Control-Allow-Origin"), "https://h2mathle.com");
+
+  const optEvil = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" }
+    }),
+    makeEnv()
+  );
+  assert.equal(optEvil.status, 204);
+  assert.equal(optEvil.headers.get("Access-Control-Allow-Origin"), null);
+
+  const badOrigin = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://evil.example", Authorization: "Bearer test-admin-token" }
+    }),
+    makeEnv()
+  );
+  assert.equal(badOrigin.status, 403);
+
+  const noAuth = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://h2mathle.com" }
+    }),
+    makeEnv()
+  );
+  assert.equal(noAuth.status, 401);
+
+  const wrongAuth = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://h2mathle.com", Authorization: "Bearer wrong-token" }
+    }),
+    makeEnv()
+  );
+  assert.equal(wrongAuth.status, 401);
+
+  // When SYNC_TOKEN is unset, ADMIN_TOKEN is accepted; when SYNC_TOKEN is set, ADMIN_TOKEN is rejected.
+  const adminFallback = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://h2mathle.com", Authorization: "Bearer test-admin-token" }
+    }),
+    makeEnv({ DB: createSyncMockDb() })
+  );
+  assert.equal(adminFallback.status, 200);
+  assert.deepEqual(await adminFallback.json(), { ok: true, version: 0, updatedAt: 0, state: null });
+
+  const adminRejectedWithSyncToken = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://h2mathle.com", Authorization: "Bearer test-admin-token" }
+    }),
+    makeEnv({ SYNC_TOKEN: "dedicated-sync-secret", DB: createSyncMockDb() })
+  );
+  assert.equal(adminRejectedWithSyncToken.status, 401);
+
+  const db = createSyncMockDb({ missingTableInitially: true });
+  const env = makeEnv({ SYNC_TOKEN: "dedicated-sync-secret", DB: db });
+
+  // First GET auto-creates owner_sync table and retries.
+  const emptyGet = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://h2mathle.com", Authorization: "Bearer dedicated-sync-secret" }
+    }),
+    env
+  );
+  assert.equal(emptyGet.status, 200);
+  assert.equal(db.createdCount, 1);
+  assert.deepEqual(await emptyGet.json(), { ok: true, version: 0, updatedAt: 0, state: null });
+
+  const badPut = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "PUT",
+      headers: {
+        Origin: "https://h2mathle.com",
+        Authorization: "Bearer dedicated-sync-secret",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ baseVersion: -1, state: { days: {} } })
+    }),
+    env
+  );
+  assert.equal(badPut.status, 400);
+
+  const tooBigPut = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "PUT",
+      headers: {
+        Origin: "https://h2mathle.com",
+        Authorization: "Bearer dedicated-sync-secret",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        baseVersion: 0,
+        state: { days: {}, notes: { Q1: { entries: [{ text: "x".repeat(520 * 1024) }] } } }
+      })
+    }),
+    env
+  );
+  assert.equal(tooBigPut.status, 413);
+
+  const stateV1 = {
+    days: { "2026-12-10": { pure: { questionId: "RI-2026-P1-Q1", parts: { 0: { status: "ok", attempts: 1 } } } } },
+    notes: {},
+    practiceSolved: { "HCI-2025-P1-Q2": { solvedAt: "2026-12-10" } }
+  };
+  const putV1 = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "PUT",
+      headers: {
+        Origin: "https://h2mathle.com",
+        Authorization: "Bearer dedicated-sync-secret",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ baseVersion: 0, state: stateV1 })
+    }),
+    env
+  );
+  assert.equal(putV1.status, 200);
+  const putV1Json = await putV1.json();
+  assert.equal(putV1Json.ok, true);
+  assert.equal(putV1Json.version, 1);
+
+  const getV1 = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "GET",
+      headers: { Origin: "https://h2mathle.com", Authorization: "Bearer dedicated-sync-secret" }
+    }),
+    env
+  );
+  assert.equal(getV1.status, 200);
+  const getV1Json = await getV1.json();
+  assert.equal(getV1Json.version, 1);
+  assert.deepEqual(getV1Json.state, stateV1);
+
+  const stalePut = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "PUT",
+      headers: {
+        Origin: "https://h2mathle.com",
+        Authorization: "Bearer dedicated-sync-secret",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ baseVersion: 0, state: { days: {}, notes: {}, practiceSolved: {} } })
+    }),
+    env
+  );
+  assert.equal(stalePut.status, 409);
+  const staleJson = await stalePut.json();
+  assert.equal(staleJson.ok, false);
+  assert.equal(staleJson.version, 1);
+  assert.deepEqual(staleJson.state, stateV1);
+
+  const stateV2 = {
+    ...stateV1,
+    practiceSolved: {
+      ...stateV1.practiceSolved,
+      "NYJC-2025-P2-Q1": { solvedAt: "2026-12-10" }
+    }
+  };
+  const putV2 = await worker.fetch(
+    new Request("https://api.h2mathle.com/v1/sync", {
+      method: "PUT",
+      headers: {
+        Origin: "https://h2mathle.com",
+        Authorization: "Bearer dedicated-sync-secret",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ baseVersion: 1, state: stateV2 })
+    }),
+    env
+  );
+  assert.equal(putV2.status, 200);
+  const putV2Json = await putV2.json();
+  assert.equal(putV2Json.version, 2);
+});

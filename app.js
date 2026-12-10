@@ -3,6 +3,8 @@
   const LAUNCH_DAY_KEY = "2026-11-25";
   const FORMSUBMIT_ENDPOINT = "https://formsubmit.co/ajax/2076cdb9647f5a023dd03868c1b25f8a";
   const ANALYTICS_ENDPOINT = "https://api.h2mathle.com/v1/e";
+  const SYNC_ENDPOINT = "https://api.h2mathle.com/v1/sync";
+  const SYNC_META_KEY = "h2_owner_sync_v1";
   let analyticsBooted = false;
   let activeSolveToastTimer = null;
 
@@ -409,10 +411,11 @@
     return { days: {}, notes: {}, practiceSolved: {} };
   }
 
-  function saveState() {
+  function saveState(markSyncDirty = true) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (_) {}
+    if (markSyncDirty) noteLocalStateChange();
   }
 
   let state = loadState();
@@ -828,7 +831,7 @@
       }
     }
     dayRec[category] = { questionId: chosen.id, parts: {} };
-    saveState();
+    saveState(false);
     return chosen;
   }
 
@@ -2964,6 +2967,14 @@
           <input type="file" id="import-file" accept=".json,application/json,text/plain" style="display:none;" />
           <span id="backup-status" style="font-family:var(--sans);font-size:0.82rem;color:var(--muted);"></span>
         </div>
+        ${loadSyncMeta()?.token ? `
+        <div id="owner-sync-bar" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-family:var(--sans);font-size:0.82rem;">
+          <span id="owner-sync-status" style="color:var(--muted);"></span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn" id="btn-owner-sync-now" type="button">Sync Now</button>
+            <button class="btn btn-ghost" id="btn-owner-sync-off" type="button">Disconnect</button>
+          </div>
+        </div>` : ""}
       </div>
     `;
 
@@ -3049,6 +3060,24 @@
       };
       reader.readAsText(f);
     };
+    if (loadSyncMeta()?.token) {
+      renderOwnerSyncBar();
+      const syncNowBtn = main.querySelector("#btn-owner-sync-now");
+      if (syncNowBtn) {
+        syncNowBtn.onclick = () => {
+          const meta = loadSyncMeta();
+          if (meta?.dirty) syncPush();
+          else syncPull({ force: true });
+        };
+      }
+      const syncOffBtn = main.querySelector("#btn-owner-sync-off");
+      if (syncOffBtn) {
+        syncOffBtn.onclick = () => {
+          disableOwnerSync();
+          renderCalendarView();
+        };
+      }
+    }
   }
 
   function sanitizeBackupState(parsed) {
@@ -3113,6 +3142,508 @@
       practiceSolved[String(k)] = { solvedAt };
     }
     return { days, notes, practiceSolved };
+  }
+
+  function mergeSyncState(localRaw, remoteRaw) {
+    const emptyState = () => ({ days: {}, notes: {}, practiceSolved: {} });
+    const local = sanitizeBackupState(localRaw) || emptyState();
+    const remote = sanitizeBackupState(remoteRaw) || emptyState();
+
+    const partProgressScore = (p) => {
+      if (!p || typeof p !== "object") return 0;
+      let score = p.status === "ok" ? 30 : p.status === "bad" ? 20 : 0;
+      if (p.revealed) score += 10;
+      score += Math.min(Number(p.attempts) || 0, 9);
+      if (Array.isArray(p.userInputs) && p.userInputs.some(x => String(x || "").trim() !== "")) score += 1;
+      return score;
+    };
+
+    const recordProgressScore = (rec) => {
+      if (!rec || typeof rec !== "object") return 0;
+      let score = rec.solveCelebrated ? 5 : 0;
+      for (const p of Object.values(rec.parts || {})) {
+        score += partProgressScore(p);
+      }
+      return score;
+    };
+
+    const cloneRecord = (rec) => {
+      const clonedParts = {};
+      for (const [pk, pv] of Object.entries(rec.parts || {})) {
+        clonedParts[pk] = pv && typeof pv === "object" ? { ...pv } : pv;
+      }
+      return { ...rec, parts: clonedParts };
+    };
+
+    const days = {};
+    const allDayKeys = new Set([...Object.keys(local.days || {}), ...Object.keys(remote.days || {})]);
+    for (const dayKey of allDayKeys) {
+      const lDay = local.days[dayKey] || {};
+      const rDay = remote.days[dayKey] || {};
+      const mergedDay = {};
+      for (const cat of ["pure", "stats"]) {
+        const lRec = lDay[cat] || null;
+        const rRec = rDay[cat] || null;
+        if (!lRec && !rRec) {
+          if (lDay[cat] === null || rDay[cat] === null) mergedDay[cat] = null;
+          continue;
+        }
+        if (!lRec) { mergedDay[cat] = cloneRecord(rRec); continue; }
+        if (!rRec) { mergedDay[cat] = cloneRecord(lRec); continue; }
+        if (lRec.questionId && rRec.questionId && lRec.questionId !== rRec.questionId) {
+          mergedDay[cat] = recordProgressScore(rRec) > recordProgressScore(lRec)
+            ? cloneRecord(rRec)
+            : cloneRecord(lRec);
+          continue;
+        }
+        const base = lRec.questionId ? lRec : rRec;
+        const mergedRec = cloneRecord(base);
+        const mergedParts = {};
+        const partKeys = new Set([...Object.keys(lRec.parts || {}), ...Object.keys(rRec.parts || {})]);
+        for (const pk of partKeys) {
+          const lp = lRec.parts?.[pk];
+          const rp = rRec.parts?.[pk];
+          if (!lp) mergedParts[pk] = rp && typeof rp === "object" ? { ...rp } : rp;
+          else if (!rp) mergedParts[pk] = lp && typeof lp === "object" ? { ...lp } : lp;
+          else {
+            const chosen = partProgressScore(rp) > partProgressScore(lp) ? rp : lp;
+            mergedParts[pk] = chosen && typeof chosen === "object" ? { ...chosen } : chosen;
+          }
+        }
+        mergedRec.parts = mergedParts;
+        mergedRec.solveCelebrated = Boolean(lRec.solveCelebrated || rRec.solveCelebrated);
+        const lRank = Number.isInteger(lRec.solveRank) && lRec.solveRank > 0 ? lRec.solveRank : null;
+        const rRank = Number.isInteger(rRec.solveRank) && rRec.solveRank > 0 ? rRec.solveRank : null;
+        if (lRank && rRank) mergedRec.solveRank = Math.min(lRank, rRank);
+        else if (lRank || rRank) mergedRec.solveRank = lRank || rRank;
+        else delete mergedRec.solveRank;
+        mergedDay[cat] = mergedRec;
+      }
+      days[dayKey] = mergedDay;
+    }
+
+    const isEmptyPlaceholder = (e) =>
+      !e.text && !e.part && (!e.tags || !e.tags.length) && !e.updatedAt;
+
+    const pickNewerFlaggedAt = (a, b) => {
+      if (a == null && b == null) return null;
+      if (a == null) return b;
+      if (b == null) return a;
+      if (typeof a === "number" && typeof b === "number") return Math.max(a, b);
+      return String(b) > String(a) ? b : a;
+    };
+
+    const pickEntry = (lEntry, rEntry) => {
+      if (lEntry.updatedAt && rEntry.updatedAt) {
+        if (rEntry.updatedAt > lEntry.updatedAt) return rEntry;
+        if (lEntry.updatedAt > rEntry.updatedAt) return lEntry;
+      } else if (rEntry.updatedAt && !lEntry.updatedAt) {
+        return rEntry;
+      } else if (lEntry.updatedAt && !rEntry.updatedAt) {
+        return lEntry;
+      }
+      if (!lEntry.text && rEntry.text) return rEntry;
+      return lEntry;
+    };
+
+    const notes = {};
+    const allNoteIds = new Set([...Object.keys(local.notes || {}), ...Object.keys(remote.notes || {})]);
+    for (const qId of allNoteIds) {
+      const lNote = local.notes[qId];
+      const rNote = remote.notes[qId];
+      if (!lNote) {
+        notes[qId] = {
+          flaggedParts: [...(rNote.flaggedParts || [])],
+          flaggedAt: rNote.flaggedAt ?? null,
+          entries: (rNote.entries || []).map(e => ({ ...e, tags: [...(e.tags || [])] }))
+        };
+        continue;
+      }
+      if (!rNote) {
+        notes[qId] = {
+          flaggedParts: [...(lNote.flaggedParts || [])],
+          flaggedAt: lNote.flaggedAt ?? null,
+          entries: (lNote.entries || []).map(e => ({ ...e, tags: [...(e.tags || [])] }))
+        };
+        continue;
+      }
+      const flaggedParts = [...new Set([...(lNote.flaggedParts || []), ...(rNote.flaggedParts || [])])];
+      const flaggedAt = pickNewerFlaggedAt(lNote.flaggedAt ?? null, rNote.flaggedAt ?? null);
+      const byId = new Map();
+      for (const e of lNote.entries || []) {
+        byId.set(e.id, { ...e, tags: [...(e.tags || [])] });
+      }
+      for (const e of rNote.entries || []) {
+        const clone = { ...e, tags: [...(e.tags || [])] };
+        const existing = byId.get(e.id);
+        byId.set(e.id, existing ? pickEntry(existing, clone) : clone);
+      }
+      const realEntries = [...byId.values()].filter(e => !isEmptyPlaceholder(e));
+      const entries = realEntries.length
+        ? realEntries
+        : [{ id: "1", kind: "mistake", part: "", tags: [], text: "", updatedAt: null }];
+      notes[qId] = { flaggedParts, flaggedAt, entries };
+    }
+
+    const practiceSolved = {};
+    const allPracticeIds = new Set([
+      ...Object.keys(local.practiceSolved || {}),
+      ...Object.keys(remote.practiceSolved || {})
+    ]);
+    for (const qId of allPracticeIds) {
+      const lVal = local.practiceSolved[qId];
+      const rVal = remote.practiceSolved[qId];
+      if (!lVal) { practiceSolved[qId] = { ...rVal }; continue; }
+      if (!rVal) { practiceSolved[qId] = { ...lVal }; continue; }
+      if (!lVal.unsolved && !rVal.unsolved) {
+        const lAt = lVal.solvedAt || "";
+        const rAt = rVal.solvedAt || "";
+        practiceSolved[qId] = { solvedAt: rAt > lAt ? rAt : lAt };
+      } else {
+        practiceSolved[qId] = { ...lVal };
+      }
+    }
+
+    return { days, notes, practiceSolved };
+  }
+
+  let syncRuntimeStatus = "idle";
+  let syncInFlight = false;
+  let syncDebounceTimer = null;
+  let lastPullAt = 0;
+  let syncBanksReady = false;
+
+  function loadSyncMeta() {
+    try {
+      const raw = localStorage.getItem(SYNC_META_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || typeof parsed.token !== "string" || !parsed.token.trim()) {
+        return null;
+      }
+      return {
+        token: parsed.token.trim(),
+        version: Number.isInteger(parsed.version) && parsed.version >= 0 ? parsed.version : 0,
+        dirty: Boolean(parsed.dirty),
+        updatedAt: typeof parsed.updatedAt === "number" && Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : 0
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveSyncMeta(meta) {
+    try {
+      localStorage.setItem(SYNC_META_KEY, JSON.stringify({
+        token: meta.token,
+        version: Number.isInteger(meta.version) && meta.version >= 0 ? meta.version : 0,
+        dirty: Boolean(meta.dirty),
+        updatedAt: typeof meta.updatedAt === "number" && Number.isFinite(meta.updatedAt) ? meta.updatedAt : 0
+      }));
+    } catch (_) {}
+  }
+
+  function clearSyncMeta() {
+    try {
+      localStorage.removeItem(SYNC_META_KEY);
+    } catch (_) {}
+  }
+
+  function hasMeaningfulLocalState(st) {
+    if (!st || typeof st !== "object") return false;
+    if (Object.keys(st.practiceSolved || {}).length > 0) return true;
+    for (const dayRec of Object.values(st.days || {})) {
+      for (const cat of ["pure", "stats"]) {
+        const rec = dayRec?.[cat];
+        if (rec && (Object.keys(rec.parts || {}).length > 0 || rec.solveCelebrated)) {
+          return true;
+        }
+      }
+    }
+    for (const note of Object.values(st.notes || {})) {
+      if (!note) continue;
+      if (Array.isArray(note.flaggedParts) && note.flaggedParts.length > 0) return true;
+      if (Array.isArray(note.entries) && note.entries.some(e => e && (e.text || e.part || (e.tags && e.tags.length)))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function formatSyncTimestamp(ms) {
+    if (!ms) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diffSec < 15) return "just now";
+    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+    if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+    return new Date(ms).toLocaleDateString();
+  }
+
+  function getOwnerSyncStatus() {
+    const meta = loadSyncMeta();
+    return {
+      enabled: Boolean(meta?.token),
+      status: syncRuntimeStatus,
+      version: meta ? meta.version : 0,
+      dirty: meta ? meta.dirty : false,
+      updatedAt: meta ? meta.updatedAt : 0
+    };
+  }
+
+  function renderOwnerSyncBar() {
+    const statusEl = typeof document !== "undefined" && document.getElementById("owner-sync-status");
+    if (!statusEl) return;
+    const meta = loadSyncMeta();
+    if (!meta) return;
+    let label = "Cloud sync: Ready";
+    let color = "var(--muted)";
+    if (syncRuntimeStatus === "syncing") {
+      label = "Cloud sync: Syncing…";
+    } else if (syncRuntimeStatus === "auth_error") {
+      label = "Cloud sync: Invalid token (re-link with #sync=TOKEN)";
+      color = "var(--bad)";
+    } else if (syncRuntimeStatus === "offline") {
+      label = "Cloud sync: Offline (changes queued locally)";
+    } else if (syncRuntimeStatus === "error") {
+      label = "Cloud sync: Sync error (will retry)";
+      color = "var(--bad)";
+    } else if (meta.dirty) {
+      label = "Cloud sync: Pending upload…";
+    } else if (meta.version > 0 || syncRuntimeStatus === "synced") {
+      const ago = formatSyncTimestamp(meta.updatedAt);
+      label = `Cloud sync: Synced${ago ? ` · ${ago}` : ""}`;
+      color = "var(--ok)";
+    }
+    statusEl.style.color = color;
+    statusEl.textContent = label;
+  }
+
+  function applySyncedState(nextState) {
+    const cleanNext = sanitizeBackupState(nextState) || { days: {}, notes: {}, practiceSolved: {} };
+    if (JSON.stringify(state) === JSON.stringify(cleanNext)) return;
+    state = cleanNext;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (_) {}
+    updateMetaBar();
+    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+    if (!isEditableTarget(activeEl) && typeof document !== "undefined" && document.getElementById("main-content")) {
+      renderCurrent();
+    }
+  }
+
+  async function syncPush({ keepalive = false, retries = 2 } = {}) {
+    const meta = loadSyncMeta();
+    if (!meta || !meta.token || isLocalAnalyticsHost() || syncRuntimeStatus === "auth_error") return;
+    if (syncInFlight && !keepalive) return;
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+
+    const cleanState = sanitizeBackupState(state) || { days: {}, notes: {}, practiceSolved: {} };
+    const body = JSON.stringify({ baseVersion: meta.version || 0, state: cleanState });
+
+    syncInFlight = true;
+    syncRuntimeStatus = "syncing";
+    renderOwnerSyncBar();
+
+    try {
+      const res = await fetch(SYNC_ENDPOINT, {
+        method: "PUT",
+        mode: "cors",
+        keepalive: Boolean(keepalive && body.length <= 60000),
+        headers: {
+          Authorization: "Bearer " + meta.token,
+          "Content-Type": "application/json"
+        },
+        body
+      });
+      if (res.status === 401) {
+        syncRuntimeStatus = "auth_error";
+        return;
+      }
+      if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
+        meta.version = Number.isInteger(data.version) && data.version >= 0 ? data.version : 0;
+        if (data.state) {
+          const merged = mergeSyncState(state, data.state);
+          applySyncedState(merged);
+        }
+        meta.dirty = true;
+        saveSyncMeta(meta);
+        syncInFlight = false;
+        if (retries > 0) {
+          await syncPush({ keepalive: false, retries: retries - 1 });
+          return;
+        }
+        syncRuntimeStatus = "error";
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      meta.version = Number.isInteger(data.version) && data.version >= 0 ? data.version : (meta.version + 1);
+      meta.updatedAt = typeof data.updatedAt === "number" ? data.updatedAt : Date.now();
+      meta.dirty = false;
+      saveSyncMeta(meta);
+      syncRuntimeStatus = "synced";
+    } catch (_) {
+      meta.dirty = true;
+      saveSyncMeta(meta);
+      syncRuntimeStatus = (typeof navigator !== "undefined" && navigator.onLine === false) ? "offline" : "error";
+    } finally {
+      syncInFlight = false;
+      renderOwnerSyncBar();
+    }
+  }
+
+  async function syncPull({ force = false } = {}) {
+    const meta = loadSyncMeta();
+    if (!meta || !meta.token || isLocalAnalyticsHost() || syncInFlight || syncRuntimeStatus === "auth_error") return;
+    if (!force && Date.now() - lastPullAt < 5000) return;
+
+    lastPullAt = Date.now();
+    syncInFlight = true;
+    syncRuntimeStatus = "syncing";
+    renderOwnerSyncBar();
+
+    let nextAction = null;
+    try {
+      const res = await fetch(SYNC_ENDPOINT, {
+        method: "GET",
+        mode: "cors",
+        headers: { Authorization: "Bearer " + meta.token }
+      });
+      if (res.status === 401) {
+        if (syncDebounceTimer) {
+          clearTimeout(syncDebounceTimer);
+          syncDebounceTimer = null;
+        }
+        syncRuntimeStatus = "auth_error";
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const serverVersion = Number.isInteger(data.version) && data.version >= 0 ? data.version : 0;
+      const serverUpdatedAt = typeof data.updatedAt === "number" ? data.updatedAt : 0;
+
+      if (serverVersion === 0 || !data.state) {
+        if (meta.dirty || hasMeaningfulLocalState(state)) {
+          meta.version = 0;
+          meta.dirty = true;
+          saveSyncMeta(meta);
+          nextAction = "push";
+        } else {
+          meta.version = 0;
+          meta.dirty = false;
+          meta.updatedAt = serverUpdatedAt;
+          saveSyncMeta(meta);
+          syncRuntimeStatus = "synced";
+        }
+      } else {
+        const remoteSanitized = sanitizeBackupState(data.state) || { days: {}, notes: {}, practiceSolved: {} };
+        if (serverVersion > meta.version && !meta.dirty && (meta.version > 0 || !hasMeaningfulLocalState(state))) {
+          meta.version = serverVersion;
+          meta.updatedAt = serverUpdatedAt;
+          meta.dirty = false;
+          saveSyncMeta(meta);
+          applySyncedState(remoteSanitized);
+          syncRuntimeStatus = "synced";
+        } else if (serverVersion > meta.version) {
+          const merged = mergeSyncState(state, remoteSanitized);
+          const needsPush = JSON.stringify(merged) !== JSON.stringify(remoteSanitized);
+          meta.version = serverVersion;
+          meta.updatedAt = serverUpdatedAt;
+          meta.dirty = needsPush;
+          saveSyncMeta(meta);
+          applySyncedState(merged);
+          if (needsPush) nextAction = "push";
+          else syncRuntimeStatus = "synced";
+        } else if (serverVersion < meta.version) {
+          const merged = mergeSyncState(state, remoteSanitized);
+          meta.version = serverVersion;
+          meta.updatedAt = serverUpdatedAt;
+          meta.dirty = true;
+          saveSyncMeta(meta);
+          applySyncedState(merged);
+          nextAction = "push";
+        } else if (meta.dirty) {
+          nextAction = "push";
+        } else {
+          meta.updatedAt = serverUpdatedAt || meta.updatedAt || 0;
+          saveSyncMeta(meta);
+          syncRuntimeStatus = "synced";
+        }
+      }
+    } catch (_) {
+      syncRuntimeStatus = (typeof navigator !== "undefined" && navigator.onLine === false) ? "offline" : "error";
+    } finally {
+      syncInFlight = false;
+      renderOwnerSyncBar();
+    }
+
+    if (nextAction === "push") {
+      await syncPush();
+    }
+  }
+
+  function noteLocalStateChange() {
+    const meta = loadSyncMeta();
+    if (!meta || !meta.token || syncRuntimeStatus === "auth_error") return;
+    meta.dirty = true;
+    saveSyncMeta(meta);
+    renderOwnerSyncBar();
+    if (syncDebounceTimer) clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      syncDebounceTimer = null;
+      syncPush();
+    }, 1200);
+  }
+
+  function enableOwnerSync(token) {
+    const clean = typeof token === "string" ? token.trim() : "";
+    if (!clean) return false;
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    saveSyncMeta({ token: clean, version: 0, dirty: false, updatedAt: 0 });
+    syncRuntimeStatus = "idle";
+    renderOwnerSyncBar();
+    if (syncBanksReady) syncPull({ force: true });
+    return true;
+  }
+
+  function disableOwnerSync() {
+    if (syncDebounceTimer) {
+      clearTimeout(syncDebounceTimer);
+      syncDebounceTimer = null;
+    }
+    clearSyncMeta();
+    syncRuntimeStatus = "idle";
+    const bar = typeof document !== "undefined" && document.getElementById("owner-sync-bar");
+    if (bar) bar.remove();
+  }
+
+  function consumeSyncHash() {
+    const rawHash = typeof window !== "undefined" && window.location ? String(window.location.hash || "") : "";
+    const match = rawHash.match(/^#sync=(.+)$/);
+    if (!match) return false;
+    if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+      history.replaceState(null, "", (window.location.pathname || "/") + (window.location.search || ""));
+    }
+    let token = match[1];
+    try {
+      token = decodeURIComponent(token);
+    } catch (_) {}
+    token = token.trim();
+    if (token === "off" || token === "clear" || token === "disable") {
+      disableOwnerSync();
+    } else if (token) {
+      enableOwnerSync(token);
+    }
+    return true;
   }
 
   function renderCalendarDetail(dayKey) {
@@ -4997,10 +5528,19 @@
     getSGTNow,
     getStudyDayKey,
     getMsUntilNext6AM,
-    sanitizeBackupState
+    sanitizeBackupState,
+    mergeSyncState
+  };
+
+  window.H2Sync = {
+    enable: enableOwnerSync,
+    disable: disableOwnerSync,
+    syncNow: () => syncPull({ force: true }),
+    status: getOwnerSyncStatus
   };
 
   window.addEventListener("DOMContentLoaded", async () => {
+    consumeSyncHash();
     updateCountdown();
     setInterval(updateCountdown, 1000);
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
@@ -5132,6 +5672,7 @@
       else if (e.key === "a" || e.key === "A") toggleTool("ask-modal", openAskModal, closeAskModal);
     });
     await loadBankScripts();
+    syncBanksReady = true;
     const qParam = new URLSearchParams(window.location.search).get("q");
     const linkedQ = qParam && Array.isArray(window.H2_QUESTIONS)
       ? window.H2_QUESTIONS.find(x => x.id === qParam)
@@ -5147,7 +5688,39 @@
     }
     analyticsBooted = true;
     trackEvent({ type: "visit", tab: currentTab, ref: getReferrerHost() });
+    if (loadSyncMeta()?.token) {
+      syncPull({ force: true });
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        const meta = loadSyncMeta();
+        if (!meta?.token) return;
+        if (document.visibilityState === "hidden") {
+          if (meta.dirty) syncPush({ keepalive: true });
+        } else if (document.visibilityState === "visible") {
+          if (meta.dirty) syncPush();
+          else syncPull();
+        }
+      });
+    }
+    window.addEventListener("focus", () => {
+      const meta = loadSyncMeta();
+      if (!meta?.token) return;
+      if (meta.dirty) syncPush();
+      else syncPull();
+    });
+    window.addEventListener("pagehide", () => {
+      const meta = loadSyncMeta();
+      if (meta?.token && meta.dirty) syncPush({ keepalive: true });
+    });
+    window.addEventListener("online", () => {
+      const meta = loadSyncMeta();
+      if (!meta?.token) return;
+      if (meta.dirty) syncPush();
+      else syncPull({ force: true });
+    });
     window.addEventListener("hashchange", () => {
+      if (consumeSyncHash()) return;
       const hasLabHash = applyHashLabRoute();
       const targetTab = getTabFromHash();
       if (hasLabHash) {
