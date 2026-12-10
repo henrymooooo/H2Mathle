@@ -3646,6 +3646,75 @@
     return true;
   }
 
+  function openOwnerSyncPrompt() {
+    if (typeof document === "undefined") return;
+    const existing = document.getElementById("owner-sync-prompt");
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    const linked = Boolean(loadSyncMeta()?.token);
+    const box = document.createElement("div");
+    box.id = "owner-sync-prompt";
+    box.style.cssText =
+      "position:fixed;right:16px;bottom:16px;z-index:9999;max-width:340px;width:calc(100vw - 32px);" +
+      "padding:12px;border-radius:12px;background:var(--card);border:1px solid var(--line);" +
+      "box-shadow:0 8px 28px rgba(0,0,0,0.18);font-family:var(--sans);font-size:0.85rem;";
+    box.innerHTML = `
+      <form id="owner-sync-form" style="display:flex;flex-direction:column;gap:8px;margin:0;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <strong>Cloud Sync</strong>
+          <span style="color:${linked ? "var(--ok)" : "var(--muted)"};font-size:0.78rem;">${linked ? "Connected" : "Link this device"}</span>
+        </div>
+        <input type="password" id="owner-sync-input" autocomplete="off" autocapitalize="off" spellcheck="false"
+          placeholder="Paste sync key or link"
+          style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;" />
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;">
+          ${linked ? '<button type="button" class="btn btn-ghost" id="owner-sync-disconnect">Disconnect</button>' : ""}
+          <button type="button" class="btn btn-ghost" id="owner-sync-cancel">Cancel</button>
+          <button type="submit" class="btn btn-primary">Connect</button>
+        </div>
+      </form>
+    `;
+    document.body.appendChild(box);
+
+    const input = box.querySelector("#owner-sync-input");
+    const form = box.querySelector("#owner-sync-form");
+    const cancelBtn = box.querySelector("#owner-sync-cancel");
+    const disconnectBtn = box.querySelector("#owner-sync-disconnect");
+
+    if (cancelBtn) cancelBtn.onclick = () => box.remove();
+    if (disconnectBtn) {
+      disconnectBtn.onclick = () => {
+        disableOwnerSync();
+        box.remove();
+        if (currentTab === "calendar") renderCalendarView();
+      };
+    }
+    if (form) {
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        let raw = (input ? input.value : "").trim();
+        const urlMatch = raw.match(/#sync=(.+)$/i);
+        if (urlMatch) {
+          raw = urlMatch[1];
+          try {
+            raw = decodeURIComponent(raw);
+          } catch (_) {}
+          raw = raw.trim();
+        }
+        if (raw === "off" || raw === "clear" || raw === "disable") {
+          disableOwnerSync();
+        } else if (raw) {
+          enableOwnerSync(raw);
+        }
+        box.remove();
+        if (currentTab === "calendar") renderCalendarView();
+      };
+    }
+    if (input) input.focus();
+  }
+
   function renderCalendarDetail(dayKey) {
     const box = document.getElementById("cal-detail");
     if (dayKey < LAUNCH_DAY_KEY) {
@@ -5562,6 +5631,21 @@
     if (scratchBtn) scratchBtn.onclick = () => toggleTool("scratchpad-modal", openScratchpadModal, closeScratchpadModal);
     const askBtn = document.getElementById("btn-ask");
     if (askBtn) askBtn.onclick = () => toggleTool("ask-modal", openAskModal, closeAskModal);
+    const brandSub = document.querySelector(".brand-sub");
+    if (brandSub) {
+      let tapCount = 0;
+      let lastTapAt = 0;
+      brandSub.addEventListener("click", () => {
+        const now = Date.now();
+        tapCount = now - lastTapAt <= 2500 ? tapCount + 1 : 1;
+        lastTapAt = now;
+        if (tapCount >= 5) {
+          tapCount = 0;
+          lastTapAt = 0;
+          openOwnerSyncPrompt();
+        }
+      });
+    }
     const privacyBtn = document.getElementById("btn-privacy");
     const privacyPanel = document.getElementById("privacy-panel");
     const feedbackBtn = document.getElementById("btn-feedback");
