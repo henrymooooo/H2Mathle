@@ -4,6 +4,7 @@
   const L = (typeof window !== "undefined" ? window : globalThis).H2Labs;
   const {
     TAU, renderTexString, renderMathMarkup, evalMathInput,
+    compileVarExpr, exprToTex,
     fmtClean, fitCanvas, drawArrowHead, drawLabelPill
   } = L;
 
@@ -91,6 +92,10 @@
             <button type="button" class="seg-btn" data-gr-mode="derived">2. Derived curves (1/f, |f|, f(|x|), f', y&sup2;)</button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label class="toggle-check">
+              <input type="checkbox" id="gr-custom-toggle" />
+              <span>Custom equation</span>
+            </label>
             <button type="button" class="btn" id="gr-randomize">Randomize</button>
             <button type="button" class="btn sm" id="gr-reset">Reset</button>
           </div>
@@ -165,6 +170,8 @@
     const A_VALUES = [-2, -1, -0.5, 0.5, 1, 2, 3];
     const state = {
       mode: "order",
+      customMode: false,
+      customExpr: "(x - 1)^2 - 1",
       order: {
         base: "quad",
         aIdx: 5, // a = 2
@@ -184,6 +191,7 @@
 
     const el = {
       modeBtns: [...container.querySelectorAll("[data-gr-mode]")],
+      customToggle: container.querySelector("#gr-custom-toggle"),
       randomize: container.querySelector("#gr-randomize"),
       reset: container.querySelector("#gr-reset"),
       paramStrip: container.querySelector("#gr-param-strip"),
@@ -296,6 +304,22 @@
       ctx.restore();
     }
 
+    function getCustomGraphBase() {
+      const c = compileVarExpr(state.customExpr, "x");
+      if (!c.ok) {
+        return { valid: false, error: c.error, fn: () => NaN, tex: "", refX: 0, refLabel: "Ref", asymX: [] };
+      }
+      return {
+        valid: true,
+        error: "",
+        fn: c.fn,
+        tex: `f(x) = ${exprToTex(c.expr)}`,
+        refX: 0,
+        refLabel: "x=0",
+        asymX: []
+      };
+    }
+
     function drawCanvas() {
       const fit = fitCanvas(el.canvas);
       if (!fit) return;
@@ -309,9 +333,10 @@
 
       if (state.mode === "order") {
         const st = state.order;
-        const base = ORDER_CURVES[st.base];
+        const base = state.customMode ? getCustomGraphBase() : ORDER_CURVES[st.base];
         const a = A_VALUES[st.aIdx];
         const b = st.b;
+        if (state.customMode && !base.valid) return;
 
         // Original y = f(x)
         plotCurve(ctx, T, base.fn, "rgba(118, 111, 99, 0.55)", 1.9, [5, 4]);
@@ -334,9 +359,11 @@
         const x0 = base.refX;
         const x1 = st.method === "shift-scale" ? x0 - b : x0 / a;
         const x2 = (x0 - b) / a;
-        const ptList = [{ x: x0, y: refY, label: `${base.refLabel} (${fmtClean(x0, 2)}, ${fmtClean(refY, 2)})`, color: "#766f63", dy: -16 }];
-        if (st.step >= 1) ptList.push({ x: x1, y: refY, label: `Step 1 (${fmtClean(x1, 2)}, ${fmtClean(refY, 2)})`, color: "#c27803", dy: 18 });
-        if (st.step === 2) ptList.push({ x: x2, y: refY, label: `Final (${fmtClean(x2, 2)}, ${fmtClean(refY, 2)})`, color: "#0d9488", dy: -36 });
+        const ptList = Number.isFinite(refY)
+          ? [{ x: x0, y: refY, label: `${base.refLabel} (${fmtClean(x0, 2)}, ${fmtClean(refY, 2)})`, color: "#766f63", dy: -16 }]
+          : [];
+        if (Number.isFinite(refY) && st.step >= 1) ptList.push({ x: x1, y: refY, label: `Step 1 (${fmtClean(x1, 2)}, ${fmtClean(refY, 2)})`, color: "#c27803", dy: 18 });
+        if (Number.isFinite(refY) && st.step === 2) ptList.push({ x: x2, y: refY, label: `Final (${fmtClean(x2, 2)}, ${fmtClean(refY, 2)})`, color: "#0d9488", dy: -36 });
 
         for (const p of ptList) {
           if (Math.abs(p.x) <= T.rangeX && Math.abs(p.y) <= T.rangeY) {
@@ -351,7 +378,8 @@
         }
       } else {
         const st = state.derived;
-        const base = getDerivedBase(st.base, st.h, st.k);
+        const base = state.customMode ? getCustomGraphBase() : getDerivedBase(st.base, st.h, st.k);
+        if (state.customMode && !base.valid) return;
 
         // Asymptotes
         ctx.save();
@@ -366,7 +394,7 @@
         }
         ctx.restore();
 
-        if (st.base === "acjc") {
+        if (!state.customMode && st.base === "acjc") {
           plotCurve(ctx, T, base.fn, "#0d9488", 2.6);
           if (base.cVal > 2) {
             const dx = Math.sqrt((base.cVal - 2) / 2);
@@ -434,17 +462,27 @@
 
     function renderControls() {
       el.modeBtns.forEach((b) => b.classList.toggle("active", b.dataset.grMode === state.mode));
+      el.customToggle.checked = state.customMode;
+      el.randomize.style.display = state.customMode ? "none" : "";
 
       if (state.mode === "order") {
         const st = state.order;
         const a = A_VALUES[st.aIdx];
         el.paramStrip.innerHTML = `
-          <div class="param-group">
-            <label for="gr-order-base">Base f(x)</label>
-            <select id="gr-order-base">
-              ${Object.entries(ORDER_CURVES).map(([k, v]) => `<option value="${k}" ${st.base === k ? "selected" : ""}>${v.label}</option>`).join("")}
-            </select>
-          </div>
+          ${state.customMode ? `
+            <div class="param-group">
+              <label for="gr-custom-expr">f(x) =</label>
+              <input type="text" class="eq-input" id="gr-custom-expr" value="${L.escapeHtml(state.customExpr)}" />
+              <span class="custom-eq-err" id="gr-custom-err"></span>
+            </div>
+          ` : `
+            <div class="param-group">
+              <label for="gr-order-base">Base f(x)</label>
+              <select id="gr-order-base">
+                ${Object.entries(ORDER_CURVES).map(([k, v]) => `<option value="${k}" ${st.base === k ? "selected" : ""}>${v.label}</option>`).join("")}
+              </select>
+            </div>
+          `}
           <div class="param-group">
             <label for="gr-a">Scale a</label>
             <input type="range" id="gr-a" min="0" max="${A_VALUES.length - 1}" step="1" value="${st.aIdx}" />
@@ -460,7 +498,14 @@
           <label class="toggle-check"><input type="checkbox" id="gr-tg-wrong" ${st.showWrong ? "checked" : ""}/><span>Show wrong-order ghost</span></label>
         `;
         el.headerControls.querySelector("#gr-tg-wrong").onchange = (e) => { st.showWrong = e.target.checked; renderDynamic(); };
-        container.querySelector("#gr-order-base").onchange = (e) => { st.base = e.target.value; renderDynamic(); };
+        if (state.customMode) {
+          container.querySelector("#gr-custom-expr").oninput = (e) => {
+            state.customExpr = e.target.value;
+            renderDynamic();
+          };
+        } else {
+          container.querySelector("#gr-order-base").onchange = (e) => { st.base = e.target.value; renderDynamic(); };
+        }
         container.querySelector("#gr-a").oninput = (e) => {
           st.aIdx = parseInt(e.target.value, 10);
           container.querySelector("#gr-a-val").textContent = fmtClean(A_VALUES[st.aIdx], 1);
@@ -473,8 +518,14 @@
         };
       } else {
         const st = state.derived;
-        const isAcjc = st.base === "acjc";
-        el.paramStrip.innerHTML = `
+        const isAcjc = !state.customMode && st.base === "acjc";
+        el.paramStrip.innerHTML = state.customMode ? `
+          <div class="param-group">
+            <label for="gr-custom-expr">f(x) =</label>
+            <input type="text" class="eq-input" id="gr-custom-expr" value="${L.escapeHtml(state.customExpr)}" />
+            <span class="custom-eq-err" id="gr-custom-err"></span>
+          </div>
+        ` : `
           <div class="param-group">
             <label for="gr-der-base">Base curve</label>
             <select id="gr-der-base">
@@ -508,25 +559,32 @@
             ].map(([id, lbl]) => `<button type="button" class="seg-btn ${st.transform === id ? "active" : ""}" data-tr="${id}" style="padding:4px 8px;font-size:12px;">${lbl}</button>`).join("")}
           </div>
         `;
-        container.querySelector("#gr-der-base").onchange = (e) => {
-          st.base = e.target.value;
-          if (st.base === "acjc" && (st.k < -4 || st.k > 6)) st.k = 1;
-          renderAll();
-        };
-        const hInp = container.querySelector("#gr-h");
-        if (hInp) {
-          hInp.oninput = () => {
-            st.h = parseFloat(hInp.value);
-            container.querySelector("#gr-h-val").textContent = fmtClean(st.h, 1);
+        if (state.customMode) {
+          container.querySelector("#gr-custom-expr").oninput = (e) => {
+            state.customExpr = e.target.value;
+            renderDynamic();
+          };
+        } else {
+          container.querySelector("#gr-der-base").onchange = (e) => {
+            st.base = e.target.value;
+            if (st.base === "acjc" && (st.k < -4 || st.k > 6)) st.k = 1;
+            renderAll();
+          };
+          const hInp = container.querySelector("#gr-h");
+          if (hInp) {
+            hInp.oninput = () => {
+              st.h = parseFloat(hInp.value);
+              container.querySelector("#gr-h-val").textContent = fmtClean(st.h, 1);
+              renderDynamic();
+            };
+          }
+          const kInp = container.querySelector("#gr-k");
+          kInp.oninput = () => {
+            st.k = parseFloat(kInp.value);
+            container.querySelector("#gr-k-val").textContent = fmtClean(st.k, 1);
             renderDynamic();
           };
         }
-        const kInp = container.querySelector("#gr-k");
-        kInp.oninput = () => {
-          st.k = parseFloat(kInp.value);
-          container.querySelector("#gr-k-val").textContent = fmtClean(st.k, 1);
-          renderDynamic();
-        };
         el.headerControls.querySelectorAll("[data-tr]").forEach((b) => {
           b.onclick = () => { st.transform = b.dataset.tr; renderAll(); };
         });
@@ -534,9 +592,17 @@
     }
 
     function renderMath() {
+      const errEl = container.querySelector("#gr-custom-err");
       if (state.mode === "order") {
         const st = state.order;
-        const base = ORDER_CURVES[st.base];
+        const base = state.customMode ? getCustomGraphBase() : ORDER_CURVES[st.base];
+        if (errEl) errEl.textContent = state.customMode && !base.valid ? base.error : "";
+        if (state.customMode && !base.valid) {
+          el.katexMain.innerHTML = "";
+          el.katexDetail.innerHTML = "";
+          el.statusBadge.textContent = "Check equation";
+          return;
+        }
         const a = A_VALUES[st.aIdx];
         const b = st.b;
         const bSign = b >= 0 ? `+ ${fmtClean(b, 1)}` : `- ${fmtClean(Math.abs(b), 1)}`;
@@ -595,8 +661,15 @@
         el.insight.innerHTML = `Replacing <em>x</em> with <em>ax</em> after shifting by <em>b</em> gives <em>f(ax + b)</em>. Scaling first and then shifting by <em>b</em> gives <em>f(a(x + b))</em> (the dashed red curve), unless you divide the shift by <em>a</em>.`;
       } else {
         const st = state.derived;
-        const base = getDerivedBase(st.base, st.h, st.k);
-        if (st.base === "acjc") {
+        const base = state.customMode ? getCustomGraphBase() : getDerivedBase(st.base, st.h, st.k);
+        if (errEl) errEl.textContent = state.customMode && !base.valid ? base.error : "";
+        if (state.customMode && !base.valid) {
+          el.katexMain.innerHTML = "";
+          el.katexDetail.innerHTML = "";
+          el.statusBadge.textContent = "Check equation";
+          return;
+        }
+        if (!state.customMode && st.base === "acjc") {
           const c = base.cVal;
           const hasTP = c > 2;
           el.badgeMode.textContent = hasTP ? "2 stationary points" : c === 2 ? "Degenerate (c = 2)" : "No stationary points";
@@ -686,6 +759,10 @@
       }
     });
 
+    el.customToggle.onchange = () => {
+      state.customMode = el.customToggle.checked;
+      renderAll();
+    };
     el.modeBtns.forEach((b) => { b.onclick = () => { state.mode = b.dataset.grMode; renderAll(); }; });
 
     el.randomize.onclick = () => {
@@ -704,6 +781,9 @@
     };
 
     el.reset.onclick = () => {
+      if (state.customMode) {
+        state.customExpr = "(x - 1)^2 - 1";
+      }
       if (state.mode === "order") Object.assign(state.order, { base: "quad", aIdx: 5, b: 2.0, step: 2 });
       else Object.assign(state.derived, { base: "quad", transform: "recip", h: 1.0, k: -1.0 });
       renderAll();

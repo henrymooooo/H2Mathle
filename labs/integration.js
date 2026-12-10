@@ -3,9 +3,87 @@
 
   const L = (typeof window !== "undefined" ? window : globalThis).H2Labs;
   const {
-    TAU, renderTexString, renderMathMarkup, evalMathInput, fmtClean, fmtPi,
+    TAU, renderTexString, renderMathMarkup, evalMathInput,
+    compileVarExpr, evalCustomNumber, exprToTex, fmtClean, fmtPi,
     simpson, hexToRgb, vSub, vCross, vNorm, fitCanvas, drawArrowHead, shadeQuad, attachOrbit
   } = L;
+
+  function computeCustomIntModel(custom) {
+    const form = custom.form === "xy" ? "xy" : "yx";
+    const varName = form === "xy" ? "y" : "x";
+    const c1 = compileVarExpr(custom.f1, varName);
+    if (!c1.ok) return { isCustom: true, valid: false, error: `Curve 1: ${c1.error}` };
+    const f2Raw = String(custom.f2 ?? "").trim() || "0";
+    const c2 = compileVarExpr(f2Raw, varName);
+    if (!c2.ok) return { isCustom: true, valid: false, error: `Curve 2: ${c2.error}` };
+    const a = evalCustomNumber(custom.a);
+    const b = evalCustomNumber(custom.b);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) {
+      return { isCustom: true, valid: false, error: "Bounds must be finite numbers" };
+    }
+    if (b <= a + 1e-6) {
+      return { isCustom: true, valid: false, error: "Upper bound must exceed lower bound" };
+    }
+
+    const safeEval = (fn, t) => {
+      const v = fn(t);
+      if (Number.isFinite(v)) return v;
+      const eps = 1e-9 * (b - a);
+      if (Math.abs(t - a) <= eps) return fn(a + eps);
+      if (Math.abs(t - b) <= eps) return fn(b - eps);
+      return NaN;
+    };
+
+    const N = 80;
+    let minV = Infinity, maxV = -Infinity;
+    for (let i = 0; i <= N; i++) {
+      const t = a + ((b - a) * i) / N;
+      const v1 = safeEval(c1.fn, t), v2 = safeEval(c2.fn, t);
+      if (!Number.isFinite(v1) || !Number.isFinite(v2)) {
+        return { isCustom: true, valid: false, error: `Undefined value near ${varName} = ${fmtClean(t, 2)}` };
+      }
+      minV = Math.min(minV, v1, v2);
+      maxV = Math.max(maxV, v1, v2);
+    }
+
+    const fHi = (t) => Math.max(safeEval(c1.fn, t), safeEval(c2.fn, t));
+    const fLo = (t) => Math.min(safeEval(c1.fn, t), safeEval(c2.fn, t));
+    const area = simpson((t) => fHi(t) - fLo(t), a, b, 400);
+
+    // Washer volume about the same axis as the independent variable; shell volume about the perpendicular axis
+    const washerVol = Math.PI * simpson((t) => {
+      const hi = fHi(t), lo = fLo(t);
+      if (hi * lo >= 0) return Math.abs(hi * hi - lo * lo);
+      return Math.max(hi * hi, lo * lo);
+    }, a, b, 400);
+    const shellVol = 2 * Math.PI * simpson((t) => Math.abs(t) * (fHi(t) - fLo(t)), a, b, 400);
+
+    const volX = form === "yx" ? washerVol : shellVol;
+    const volY = form === "xy" ? washerVol : shellVol;
+
+    const minX = form === "yx" ? a : minV;
+    const maxX = form === "yx" ? b : maxV;
+    const minY = form === "yx" ? minV : a;
+    const maxY = form === "yx" ? maxV : b;
+
+    return {
+      isCustom: true,
+      valid: true,
+      form,
+      varName,
+      a, b,
+      f1: c1.fn,
+      f2: c2.fn,
+      fHi,
+      fLo,
+      f1Tex: exprToTex(c1.expr),
+      f2Tex: exprToTex(c2.expr),
+      area,
+      volX,
+      volY,
+      minX, maxX, minY, maxY
+    };
+  }
 
   function computeIntModel(params) {
     const curveType = params.curveType;
@@ -111,12 +189,16 @@
             <button type="button" class="seg-btn" data-int-mode="voly">Rotate about y-axis</button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label class="toggle-check">
+              <input type="checkbox" id="int-custom-toggle" />
+              <span>Custom equations</span>
+            </label>
             <button type="button" class="btn" id="int-randomize">Randomize curves</button>
             <button type="button" class="btn sm" id="int-reset-preset">Reset</button>
           </div>
         </div>
 
-        <div class="param-strip">
+        <div class="param-strip" id="int-preset-strip">
           <div class="param-group">
             <label for="int-curve-type">Curve C</label>
             <select id="int-curve-type">
@@ -145,6 +227,33 @@
             <input type="range" id="int-xr" min="5.0" max="10.0" step="0.25" value="8.0" />
             <span class="param-val" id="int-xr-val">8.00</span>
           </div>
+        </div>
+
+        <div class="param-strip" id="int-custom-strip" hidden>
+          <div class="param-group">
+            <label for="int-custom-form">Form</label>
+            <select id="int-custom-form">
+              <option value="yx">y = f(x) (x-bounds)</option>
+              <option value="xy">x = g(y) (y-bounds)</option>
+            </select>
+          </div>
+          <div class="param-group">
+            <label for="int-custom-f1" id="int-custom-l1">y<sub>1</sub>(x)</label>
+            <input type="text" class="eq-input" id="int-custom-f1" value="sqrt(5 - x^2)" />
+          </div>
+          <div class="param-group">
+            <label for="int-custom-f2" id="int-custom-l2">y<sub>2</sub>(x)</label>
+            <input type="text" class="eq-input" id="int-custom-f2" value="x^2 + 1" />
+          </div>
+          <div class="param-group">
+            <label for="int-custom-a" id="int-custom-la">x from</label>
+            <input type="text" class="bound-input" id="int-custom-a" value="0" />
+          </div>
+          <div class="param-group">
+            <label for="int-custom-b" id="int-custom-lb">to</label>
+            <input type="text" class="bound-input" id="int-custom-b" value="1" />
+          </div>
+          <span class="custom-eq-err" id="int-custom-err"></span>
         </div>
       </div>
 
@@ -264,6 +373,10 @@
       a: 1.5,
       y0: 5.0,
       xR: 8.0,
+      customMode: false,
+      customForm: "yx",
+      customYX: { f1: "sqrt(5 - x^2)", f2: "x^2 + 1", a: "0", b: "1" },
+      customXY: { f1: "sqrt(5 - y^2)", f2: "sqrt(y - 1)", a: "1", b: "2" },
       theta: TAU,
       playing: false,
       hover2D: null,
@@ -275,6 +388,19 @@
 
     const el = {
       modeBtns: [...container.querySelectorAll("[data-int-mode]")],
+      customToggle: container.querySelector("#int-custom-toggle"),
+      presetStrip: container.querySelector("#int-preset-strip"),
+      customStrip: container.querySelector("#int-custom-strip"),
+      customForm: container.querySelector("#int-custom-form"),
+      customF1: container.querySelector("#int-custom-f1"),
+      customF2: container.querySelector("#int-custom-f2"),
+      customA: container.querySelector("#int-custom-a"),
+      customB: container.querySelector("#int-custom-b"),
+      customL1: container.querySelector("#int-custom-l1"),
+      customL2: container.querySelector("#int-custom-l2"),
+      customLA: container.querySelector("#int-custom-la"),
+      customLB: container.querySelector("#int-custom-lb"),
+      customErr: container.querySelector("#int-custom-err"),
       randomize: container.querySelector("#int-randomize"),
       resetPreset: container.querySelector("#int-reset-preset"),
       curveType: container.querySelector("#int-curve-type"),
@@ -324,6 +450,23 @@
     };
 
     function get2DFrame(w, h, m) {
+      if (m.isCustom) {
+        const minX = m.valid ? Math.min(-0.6, m.minX - 0.6) : -1;
+        const maxX = m.valid ? Math.max(1.5, m.maxX + 0.8) : 5;
+        const minY = m.valid ? Math.min(-0.5, m.minY - 0.5) : -1;
+        const maxY = m.valid ? Math.max(1.5, m.maxY + 0.8) : 5;
+        const padL = 42, padR = 26, padT = 22, padB = 34;
+        const scale = Math.min((w - padL - padR) / (maxX - minX), (h - padT - padB) / (maxY - minY));
+        const ox = padL - minX * scale;
+        const oy = h - padB + minY * scale;
+        return {
+          scale, worldMinX: minX, worldMaxX: maxX, worldMinY: minY, worldMaxY: maxY,
+          toX: (x) => ox + x * scale,
+          toY: (y) => oy - y * scale,
+          toWorldX: (px) => (px - ox) / scale,
+          toWorldY: (py) => (oy - py) / scale
+        };
+      }
       const worldMaxX = Math.max(8, m.xR + 1.2);
       const worldMaxY = Math.max(5.5, m.y0 + 0.9, m.yI + 1.2);
       const padL = 42, padR = 30, padT = 22, padB = 34;
@@ -331,12 +474,153 @@
       const ox = padL + 0.5 * scale;
       const oy = h - padB;
       return {
-        scale, worldMaxX, worldMaxY,
+        scale, worldMinX: -0.5, worldMaxX, worldMinY: -0.2, worldMaxY,
         toX: (x) => ox + x * scale,
         toY: (y) => oy - y * scale,
         toWorldX: (px) => (px - ox) / scale,
         toWorldY: (py) => (oy - py) / scale
       };
+    }
+
+    function drawCustom2D(ctx, w, h, T, m) {
+      const xStart = Math.floor(T.worldMinX), xEnd = Math.ceil(T.worldMaxX);
+      const yStart = Math.floor(T.worldMinY), yEnd = Math.ceil(T.worldMaxY);
+      ctx.save();
+      ctx.strokeStyle = "rgba(30, 58, 95, 0.08)";
+      ctx.lineWidth = 1;
+      for (let gx = xStart; gx <= xEnd; gx++) {
+        const px = T.toX(gx);
+        ctx.beginPath(); ctx.moveTo(px, 8); ctx.lineTo(px, h - 8); ctx.stroke();
+      }
+      for (let gy = yStart; gy <= yEnd; gy++) {
+        const py = T.toY(gy);
+        ctx.beginPath(); ctx.moveTo(8, py); ctx.lineTo(w - 8, py); ctx.stroke();
+      }
+      ctx.restore();
+
+      if (m.valid) {
+        const N = 80;
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i <= N; i++) {
+          const t = m.a + ((m.b - m.a) * i) / N;
+          const px = m.form === "yx" ? T.toX(t) : T.toX(m.fHi(t));
+          const py = m.form === "yx" ? T.toY(m.fHi(t)) : T.toY(t);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        for (let i = N; i >= 0; i--) {
+          const t = m.a + ((m.b - m.a) * i) / N;
+          const px = m.form === "yx" ? T.toX(t) : T.toX(m.fLo(t));
+          const py = m.form === "yx" ? T.toY(m.fLo(t)) : T.toY(t);
+          ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "rgba(13, 148, 136, 0.24)";
+        ctx.fill();
+        ctx.restore();
+
+        if (state.showStrip) {
+          let stVal = 0.5 * (m.a + m.b);
+          if (state.hover2D) {
+            const hv = m.form === "yx" ? state.hover2D.x : state.hover2D.y;
+            if (hv > m.a && hv < m.b) stVal = hv;
+          }
+          const dt = Math.min(0.18, (m.b - m.a) * 0.05);
+          ctx.save();
+          ctx.fillStyle = "rgba(13, 148, 136, 0.52)";
+          ctx.strokeStyle = "#0f766e";
+          ctx.lineWidth = 1.4;
+          if (m.form === "yx") {
+            const x1 = T.toX(stVal - dt / 2), x2 = T.toX(stVal + dt / 2);
+            const y1 = T.toY(m.fHi(stVal)), y2 = T.toY(m.fLo(stVal));
+            ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+          } else {
+            const x1 = T.toX(m.fLo(stVal)), x2 = T.toX(m.fHi(stVal));
+            const y1 = T.toY(stVal + dt / 2), y2 = T.toY(stVal - dt / 2);
+            ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
+            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+          }
+          ctx.restore();
+        }
+
+        // Bound lines
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "#766f63";
+        ctx.lineWidth = 1.3;
+        for (const bv of [m.a, m.b]) {
+          ctx.beginPath();
+          if (m.form === "yx") {
+            ctx.moveTo(T.toX(bv), T.toY(T.worldMinY));
+            ctx.lineTo(T.toX(bv), T.toY(T.worldMaxY));
+          } else {
+            ctx.moveTo(T.toX(T.worldMinX), T.toY(bv));
+            ctx.lineTo(T.toX(T.worldMaxX), T.toY(bv));
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // Draw curves f1 (teal) and f2 (amber) across visible domain
+        const drawCustomCurve = (fn, color) => {
+          ctx.save();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          const tMin = m.form === "yx" ? T.worldMinX : T.worldMinY;
+          const tMax = m.form === "yx" ? T.worldMaxX : T.worldMaxY;
+          let pen = false;
+          for (let i = 0; i <= 200; i++) {
+            const t = tMin + ((tMax - tMin) * i) / 200;
+            const v = fn(t);
+            if (!Number.isFinite(v) || Math.abs(v) > 100) { pen = false; continue; }
+            const px = m.form === "yx" ? T.toX(t) : T.toX(v);
+            const py = m.form === "yx" ? T.toY(v) : T.toY(t);
+            if (!pen) { ctx.moveTo(px, py); pen = true; }
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+          ctx.restore();
+        };
+        drawCustomCurve(m.f1, "#0d9488");
+        drawCustomCurve(m.f2, "#c27803");
+      }
+
+      // Axes
+      ctx.save();
+      ctx.strokeStyle = "#1c1b18";
+      ctx.fillStyle = "#1c1b18";
+      ctx.lineWidth = 1.4;
+      const xAxisY = T.toY(0), yAxisX = T.toX(0);
+      ctx.beginPath(); ctx.moveTo(10, xAxisY); ctx.lineTo(w - 10, xAxisY); ctx.stroke();
+      drawArrowHead(ctx, 10, xAxisY, w - 8, xAxisY, 6.5);
+      ctx.beginPath(); ctx.moveTo(yAxisX, h - 10); ctx.lineTo(yAxisX, 10); ctx.stroke();
+      drawArrowHead(ctx, yAxisX, h - 10, yAxisX, 8, 6.5);
+      ctx.font = "500 10.5px system-ui, sans-serif";
+      ctx.fillStyle = "#766f63";
+      ctx.textAlign = "center"; ctx.textBaseline = "top";
+      for (let tx = xStart; tx <= xEnd; tx++) {
+        if (tx === 0) continue;
+        const px = T.toX(tx);
+        ctx.beginPath(); ctx.moveTo(px, xAxisY - 3); ctx.lineTo(px, xAxisY + 3); ctx.stroke();
+        if (tx % 2 === 0 || (xEnd - xStart) <= 8) ctx.fillText(String(tx), px, xAxisY + 5);
+      }
+      ctx.textAlign = "right"; ctx.textBaseline = "middle";
+      for (let ty = yStart; ty <= yEnd; ty++) {
+        if (ty === 0) continue;
+        const py = T.toY(ty);
+        ctx.beginPath(); ctx.moveTo(yAxisX - 3, py); ctx.lineTo(yAxisX + 3, py); ctx.stroke();
+        if (ty % 2 === 0 || (yEnd - yStart) <= 6) ctx.fillText(String(ty), yAxisX - 6, py);
+      }
+      ctx.font = "italic 700 12.5px Georgia, serif";
+      ctx.fillStyle = "#1c1b18";
+      ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+      ctx.fillText("x", w - 10, xAxisY - 7);
+      ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillText("y", yAxisX + 8, 8);
+      ctx.restore();
     }
 
     function draw2D(m) {
@@ -348,6 +632,11 @@
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = "#fffefb";
       ctx.fillRect(0, 0, w, h);
+
+      if (m.isCustom) {
+        drawCustom2D(ctx, w, h, T, m);
+        return;
+      }
 
       ctx.save();
       ctx.strokeStyle = "rgba(30, 58, 95, 0.08)";
@@ -586,10 +875,16 @@
       const cam = axis === "y" ? state.camY : state.camX;
       const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
       const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-      const target = axis === "x"
-        ? [0.5 * (m.x0 + m.xR), state.mode === "area" ? m.yI * 0.45 : 0.1, 0]
-        : [0, m.yI * 0.48, 0];
-      const span = Math.max(m.xR, m.y0 + 1, 7);
+      const target = m.isCustom && m.valid
+        ? (axis === "x"
+          ? [0.5 * (m.minX + m.maxX), state.mode === "area" ? 0.5 * (m.minY + m.maxY) : 0, 0]
+          : [0, 0.5 * (m.minY + m.maxY), 0])
+        : (axis === "x"
+          ? [0.5 * (m.x0 + m.xR), state.mode === "area" ? m.yI * 0.45 : 0.1, 0]
+          : [0, m.yI * 0.48, 0]);
+      const span = m.isCustom && m.valid
+        ? Math.max(m.maxX - m.minX, m.maxY - m.minY, Math.abs(m.maxX), Math.abs(m.maxY), 4)
+        : Math.max(m.xR, m.y0 + 1, 7);
       const baseDist = span * 1.9;
       const fov = Math.min(w, h) * 1.25 * cam.zoom;
 
@@ -689,7 +984,66 @@
       const theta = state.theta;
       const isFull = theta >= TAU - 0.025;
 
-      if (state.mode === "area") {
+      if (m.isCustom) {
+        if (m.valid) {
+          const samp = [];
+          const N3 = 18;
+          for (let i = 0; i <= N3; i++) samp.push(m.a + ((m.b - m.a) * i) / N3);
+          const sameAxis = (state.mode === "volx" && m.form === "yx") || (state.mode === "voly" && m.form === "xy");
+          const rotAxis = state.mode === "voly" ? "y" : "x";
+          if (state.mode === "area") {
+            if (m.form === "yx") {
+              addCutawayPlane(quads, "x", samp, m.fLo, m.fHi, 0, TEAL, 0.78, "rgba(13,148,136,0.22)");
+            } else {
+              addCutawayPlane(quads, "y", samp, m.fLo, m.fHi, 0, TEAL, 0.78, "rgba(13,148,136,0.22)");
+            }
+          } else if (sameAxis) {
+            const hiProf = samp.map((t) => [t, Math.abs(m.fHi(t))]);
+            const loProf = samp.map((t) => [t, Math.abs(m.fLo(t))]);
+            addLatheSurface(quads, rotAxis, hiProf, theta, TEAL, 0.88, "rgba(13,148,136,0.20)");
+            addLatheSurface(quads, rotAxis, loProf, theta, ROSE, 0.70, "rgba(190,18,60,0.20)");
+            addSweptDisc(quads, rotAxis, m.a, Math.abs(m.fLo(m.a)), Math.abs(m.fHi(m.a)), theta, TEAL, 0.82, "rgba(13,148,136,0.20)");
+            addSweptDisc(quads, rotAxis, m.b, Math.abs(m.fLo(m.b)), Math.abs(m.fHi(m.b)), theta, TEAL, 0.82, "rgba(13,148,136,0.20)");
+            if (!isFull && theta > 0.02) {
+              addCutawayPlane(quads, rotAxis, samp, (t) => Math.abs(m.fLo(t)), (t) => Math.abs(m.fHi(t)), 0, TEAL, 0.94, "rgba(13,148,136,0.25)");
+              addCutawayPlane(quads, rotAxis, samp, (t) => Math.abs(m.fLo(t)), (t) => Math.abs(m.fHi(t)), theta, TEAL, 0.94, "rgba(13,148,136,0.25)");
+            }
+            if (theta <= 0.02) {
+              addCutawayPlane(quads, rotAxis, samp, (t) => Math.abs(m.fLo(t)), (t) => Math.abs(m.fHi(t)), 0, TEAL, 0.55, "rgba(13,148,136,0.3)");
+            }
+          } else {
+            // Perpendicular axis (shell view): revolve boundary [t, fHi(t)] and [t, fLo(t)] around rotAxis
+            const toProf = (t, v) => (rotAxis === "y" ? [v, Math.abs(t)] : [v, Math.abs(t)]);
+            const hiProf = samp.map((t) => toProf(t, m.fHi(t)));
+            const loProf = samp.map((t) => toProf(t, m.fLo(t)));
+            const endA = [toProf(m.a, m.fLo(m.a)), toProf(m.a, m.fHi(m.a))];
+            const endB = [toProf(m.b, m.fLo(m.b)), toProf(m.b, m.fHi(m.b))];
+            addLatheSurface(quads, rotAxis, hiProf, theta, TEAL, 0.88, "rgba(13,148,136,0.20)");
+            addLatheSurface(quads, rotAxis, loProf, theta, AMBER, 0.86, "rgba(194,120,3,0.20)");
+            addLatheSurface(quads, rotAxis, endA, theta, TEAL, 0.82, "rgba(13,148,136,0.20)");
+            addLatheSurface(quads, rotAxis, endB, theta, TEAL, 0.82, "rgba(13,148,136,0.20)");
+            // Cutaway caps at 0 and theta in (x, y) coordinates
+            const addShellCap = (phi) => {
+              const pt3 = (t, v) => {
+                const x = m.form === "yx" ? t : v;
+                const y = m.form === "yx" ? v : t;
+                return rotAxis === "y"
+                  ? [x * Math.cos(phi), y, x * Math.sin(phi)]
+                  : [x, y * Math.cos(phi), y * Math.sin(phi)];
+              };
+              for (let i = 0; i < samp.length - 1; i++) {
+                const t0 = samp[i], t1 = samp[i + 1];
+                quads.push({
+                  verts: [pt3(t0, m.fLo(t0)), pt3(t1, m.fLo(t1)), pt3(t1, m.fHi(t1)), pt3(t0, m.fHi(t0))],
+                  rgb: TEAL, alpha: 0.92, strokeCss: "rgba(13,148,136,0.25)", isCap: true
+                });
+              }
+            };
+            if (theta <= 0.02 || !isFull) addShellCap(0);
+            if (!isFull && theta > 0.02) addShellCap(theta);
+          }
+        }
+      } else if (state.mode === "area") {
         const c1Samp = [];
         for (let i = 0; i <= 14; i++) {
           const u = i / 14;
@@ -788,8 +1142,8 @@
         }
       }
 
-      const axMaxX = Math.max(8, m.xR + 1);
-      const axMaxY = Math.max(5, m.yI + 1.5);
+      const axMaxX = m.isCustom && m.valid ? Math.max(4, m.maxX + 1) : Math.max(8, m.xR + 1);
+      const axMaxY = m.isCustom && m.valid ? Math.max(4, m.maxY + 1) : Math.max(5, m.yI + 1.5);
       lines.push({ pts: [[-1, 0, 0], [axMaxX, 0, 0]], color: "#475569", width: 1.4 });
       lines.push({ pts: [[0, -0.5, 0], [0, axMaxY, 0]], color: "#475569", width: 1.4 });
       lines.push({ pts: [[0, 0, -4.5], [0, 0, 4.5]], color: "#94a3b8", width: 1.0, dash: [4, 4] });
@@ -852,8 +1206,94 @@
       ctx.restore();
     }
 
+    function renderCustomFormulaAndUI(m) {
+      el.stripSwitch.style.display = "none";
+      el.outerSwitch.style.display = "none";
+      el.sweepRow.style.display = state.mode === "area" ? "none" : "flex";
+      el.customErr.textContent = m.valid ? "" : (m.error || "Invalid equation");
+
+      if (!m.valid) {
+        el.badge2D.textContent = "Check equations";
+        el.legend2D.innerHTML = "";
+        el.layerChips.innerHTML = "";
+        el.formulaTitle.textContent = "Custom equations";
+        el.formulaSub.textContent = m.error || "";
+        el.katexBox.innerHTML = "";
+        el.statCards.innerHTML = "";
+        el.insight.textContent = "Enter valid expressions using x (or y) and finite bounds, e.g. sqrt(5 - x^2) and x^2 + 1 on [0, 1].";
+        return;
+      }
+
+      const aStr = fmtClean(m.a, 3);
+      const bStr = fmtClean(m.b, 3);
+      const vSym = m.varName;
+      const dSym = `\\mathrm{d}${vSym}`;
+      const dep = m.form === "yx" ? "y" : "x";
+
+      el.legend2D.innerHTML = `
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--teal);"></span>${dep}<sub>1</sub>: ${renderTexString(`${dep}_1 = ${m.f1Tex}`)}</span>
+        <span class="legend-item"><span class="legend-swatch" style="background:var(--amber);"></span>${dep}<sub>2</sub>: ${renderTexString(`${dep}_2 = ${m.f2Tex}`)}</span>
+        <span class="legend-item">${vSym} &isin; [${aStr}, ${bStr}]</span>
+      `;
+      el.layerChips.innerHTML = `<span style="font-family:var(--ui);font-size:12px;color:var(--muted);">Custom region on [${aStr}, ${bStr}]. Drag 3D view to inspect.</span>`;
+
+      if (state.mode === "area") {
+        el.badge2D.textContent = m.form === "yx" ? "Custom dx region" : "Custom dy region";
+        el.title3D.textContent = "3D region preview";
+        el.note3D.style.display = "block";
+        el.note3D.textContent = "Switch to Rotate about x-axis or y-axis to sweep into 3D";
+        el.formulaTitle.textContent = `Custom area (${m.form === "yx" ? "dx" : "dy"})`;
+        el.formulaSub.textContent = `Integrating |${dep}₁ − ${dep}₂| over [${aStr}, ${bStr}]`;
+        const tex = `\\text{Area} = \\int_{${aStr}}^{${bStr}} \\left|(${m.f1Tex}) - (${m.f2Tex})\\right|\\,${dSym} \\approx ${m.area.toFixed(4)}`;
+        el.katexBox.innerHTML = renderTexString(tex, true);
+        el.statCards.innerHTML = `
+          <div class="stat-card ok"><span class="stat-label">Area [${aStr}, ${bStr}]</span><span class="stat-value">${m.area.toFixed(4)}</span><span class="stat-note">units&sup2;</span></div>
+        `;
+        el.insight.innerHTML = `Hover over the 2D plot to slide the ${m.form === "yx" ? "vertical dx" : "horizontal dy"} strip across [${aStr}, ${bStr}].`;
+      } else {
+        const isY = state.mode === "voly";
+        const vol = isY ? m.volY : m.volX;
+        const sameAxis = (state.mode === "volx" && m.form === "yx") || (state.mode === "voly" && m.form === "xy");
+        el.badge2D.textContent = isY ? "Rotate about y-axis" : "Rotate about x-axis";
+        el.title3D.textContent = `3D revolution about ${isY ? "y" : "x"}-axis`;
+        el.note3D.style.display = "none";
+        el.formulaTitle.textContent = `Volume about ${isY ? "y" : "x"}-axis (${sameAxis ? "washer" : "shell"})`;
+        el.formulaSub.textContent = sameAxis
+          ? `Washer integral π ∫ |R_out² − R_in²| d${vSym} over [${aStr}, ${bStr}]`
+          : `Shell integral 2π ∫ |${vSym}|·|${dep}₁ − ${dep}₂| d${vSym} over [${aStr}, ${bStr}]`;
+        const tex = sameAxis
+          ? `V = \\pi\\int_{${aStr}}^{${bStr}} \\left|(${m.f1Tex})^2 - (${m.f2Tex})^2\\right|\\,${dSym} \\approx ${fmtPi(vol)}`
+          : `V = 2\\pi\\int_{${aStr}}^{${bStr}} |${vSym}|\\left|(${m.f1Tex}) - (${m.f2Tex})\\right|\\,${dSym} \\approx ${fmtPi(vol)}`;
+        el.katexBox.innerHTML = renderTexString(tex, true);
+        el.statCards.innerHTML = `
+          <div class="stat-card ok"><span class="stat-label">Volume (${isY ? "y" : "x"}-axis)</span><span class="stat-value">${fmtPi(vol)}</span><span class="stat-note">&approx; ${vol.toFixed(4)} units&sup3;</span></div>
+          <div class="stat-card teal"><span class="stat-label">Cross-section area</span><span class="stat-value">${m.area.toFixed(4)}</span><span class="stat-note">units&sup2;</span></div>
+        `;
+        el.insight.innerHTML = sameAxis
+          ? `Sweeping [${aStr}, ${bStr}] around the ${isY ? "y" : "x"}-axis forms washers/discs.`
+          : `Because the curves are given in terms of <em>${vSym}</em> while rotating about the ${isY ? "y" : "x"}-axis, cylindrical shells give <em>V</em> &approx; ${fmtPi(vol)}. Switch Form to <em>${isY ? "x = g(y)" : "y = f(x)"}</em> for the washer integral.`;
+      }
+    }
+
     function renderFormulaAndUI(m) {
       el.modeBtns.forEach((b) => b.classList.toggle("active", b.dataset.intMode === state.mode));
+      el.customToggle.checked = state.customMode;
+      el.presetStrip.hidden = state.customMode;
+      el.customStrip.hidden = !state.customMode;
+      el.randomize.style.display = state.customMode ? "none" : "";
+
+      const deg = Math.round((state.theta * 180) / Math.PI);
+      el.theta.value = String(state.theta);
+      el.thetaReadout.textContent = `θ = ${(state.theta / Math.PI).toFixed(2)}π (${deg}°)`;
+      el.presetBtns.forEach((b) => {
+        b.classList.toggle("active-pill", Math.abs(parseFloat(b.dataset.angle) - state.theta) < 0.04);
+      });
+
+      if (m.isCustom) {
+        renderCustomFormulaAndUI(m);
+        return;
+      }
+
       el.stripSwitch.style.display = state.mode === "area" ? "inline-flex" : "none";
       el.outerSwitch.style.display = state.mode === "voly" ? "inline-flex" : "none";
       el.sweepRow.style.display = state.mode === "area" ? "none" : "flex";
@@ -870,13 +1310,6 @@
       el.xr.min = String(Math.max(m.x0 + 2.0, 4.5));
       el.xr.value = String(m.xR);
       el.xrVal.textContent = m.xR.toFixed(2);
-
-      const deg = Math.round((state.theta * 180) / Math.PI);
-      el.theta.value = String(state.theta);
-      el.thetaReadout.textContent = `θ = ${(state.theta / Math.PI).toFixed(2)}π (${deg}°)`;
-      el.presetBtns.forEach((b) => {
-        b.classList.toggle("active-pill", Math.abs(parseFloat(b.dataset.angle) - state.theta) < 0.04);
-      });
 
       const x0Str = fmtClean(m.x0, 2);
       const xIStr = fmtClean(m.xI, 2);
@@ -995,8 +1428,29 @@
       }
     }
 
+    function getActiveModel() {
+      if (state.customMode) {
+        const c = state.customForm === "xy" ? state.customXY : state.customYX;
+        return computeCustomIntModel({ form: state.customForm, ...c });
+      }
+      return computeIntModel(state);
+    }
+
+    function syncCustomInputs() {
+      const c = state.customForm === "xy" ? state.customXY : state.customYX;
+      const isXY = state.customForm === "xy";
+      el.customForm.value = state.customForm;
+      el.customL1.innerHTML = isXY ? "x<sub>1</sub>(y)" : "y<sub>1</sub>(x)";
+      el.customL2.innerHTML = isXY ? "x<sub>2</sub>(y)" : "y<sub>2</sub>(x)";
+      el.customLA.textContent = isXY ? "y from" : "x from";
+      el.customF1.value = c.f1;
+      el.customF2.value = c.f2;
+      el.customA.value = c.a;
+      el.customB.value = c.b;
+    }
+
     function renderAll() {
-      const m = computeIntModel(state);
+      const m = getActiveModel();
       renderFormulaAndUI(m);
       draw2D(m);
       draw3D(m);
@@ -1016,6 +1470,27 @@
       );
     }
 
+    el.customToggle.onchange = () => {
+      state.customMode = el.customToggle.checked;
+      if (state.customMode) syncCustomInputs();
+      renderAll();
+    };
+    el.customForm.onchange = () => {
+      state.customForm = el.customForm.value;
+      syncCustomInputs();
+      renderAll();
+    };
+    const onCustomInput = () => {
+      const c = state.customForm === "xy" ? state.customXY : state.customYX;
+      c.f1 = el.customF1.value;
+      c.f2 = el.customF2.value;
+      c.a = el.customA.value;
+      c.b = el.customB.value;
+      renderAll();
+    };
+    [el.customF1, el.customF2, el.customA, el.customB].forEach((inp) => {
+      inp.addEventListener("input", onCustomInput);
+    });
     el.modeBtns.forEach((btn) => { btn.onclick = () => { state.mode = btn.dataset.intMode; renderAll(); }; });
     el.stripBtns.forEach((btn) => { btn.onclick = () => { state.stripDir = btn.dataset.strip; renderAll(); }; });
     el.outerBtns.forEach((btn) => { btn.onclick = () => { state.volYOuter = btn.dataset.outer; renderAll(); }; });
@@ -1050,13 +1525,20 @@
     };
 
     el.resetPreset.onclick = () => {
-      Object.assign(state, { curveType: "sqrt", x0: 1.5, a: 1.5, y0: 5.0, xR: 8.0, theta: TAU });
+      if (state.customMode) {
+        state.customYX = { f1: "sqrt(5 - x^2)", f2: "x^2 + 1", a: "0", b: "1" };
+        state.customXY = { f1: "sqrt(5 - y^2)", f2: "sqrt(y - 1)", a: "1", b: "2" };
+        state.theta = TAU;
+        syncCustomInputs();
+      } else {
+        Object.assign(state, { curveType: "sqrt", x0: 1.5, a: 1.5, y0: 5.0, xR: 8.0, theta: TAU });
+      }
       renderAll();
     };
 
     el.canvas2D.addEventListener("pointermove", (e) => {
       const rect = el.canvas2D.getBoundingClientRect();
-      const m = computeIntModel(state);
+      const m = getActiveModel();
       const T = get2DFrame(rect.width, rect.height, m);
       const wx = T.toWorldX(e.clientX - rect.left);
       const wy = T.toWorldY(e.clientY - rect.top);
@@ -1068,7 +1550,7 @@
     el.canvas2D.addEventListener("pointerleave", () => {
       state.hover2D = null;
       el.coordReadout.textContent = "Hover plot to slide strip";
-      const m = computeIntModel(state);
+      const m = getActiveModel();
       draw2D(m);
       if (state.mode === "area") draw3D(m);
     });
@@ -1104,10 +1586,10 @@
     el.resetCam.onclick = () => {
       state.camX = { yaw: 0.62, pitch: 0.36, zoom: 1.0 };
       state.camY = { yaw: 0.56, pitch: 0.42, zoom: 1.0 };
-      draw3D(computeIntModel(state));
+      draw3D(getActiveModel());
     };
 
-    attachOrbit(el.canvas3D, () => (state.mode === "voly" ? state.camY : state.camX), () => draw3D(computeIntModel(state)));
+    attachOrbit(el.canvas3D, () => (state.mode === "voly" ? state.camY : state.camX), () => draw3D(getActiveModel()));
 
     el.hciCheckA.onclick = () => {
       const v = evalMathInput(el.hciAnsA.value);
@@ -1137,7 +1619,7 @@
     return {
       onShow: renderAll,
       onResize: () => {
-        const m = computeIntModel(state);
+        const m = getActiveModel();
         draw2D(m);
         draw3D(m);
       },
@@ -1167,6 +1649,15 @@
                     - Math.PI * simpson((y) => Math.pow(y * y - 1, 2), 1, Math.sqrt(3), 600);
       check("HCI 2025 P2 Q1 area", Math.abs(hciArea - (3 * Math.sqrt(3) - 2 / 3)) < 1e-4);
       check("HCI 2025 P2 Q1 y-axis vol", Math.abs(hciVolY - 47.3832601) < 1e-3);
+
+      // Custom equation mode check (user's screenshot problem: y = sqrt(5 - x^2) and y = x^2 + 1 on [0, 1])
+      const custYX = computeCustomIntModel({ form: "yx", f1: "sqrt(5 - x^2)", f2: "x^2 + 1", a: "0", b: "1" });
+      check("Custom yx valid", custYX.valid);
+      const custXY1 = computeCustomIntModel({ form: "xy", f1: "sqrt(y - 1)", f2: "0", a: "1", b: "2" });
+      const custXY2 = computeCustomIntModel({ form: "xy", f1: "sqrt(5 - y^2)", f2: "0", a: "2", b: "sqrt(5)" });
+      const expectedVolY = Math.PI * (10 * Math.sqrt(5) / 3 - 41 / 6);
+      check("Custom xy volY matches exact", custXY1.valid && custXY2.valid && Math.abs((custXY1.volY + custXY2.volY) - expectedVolY) < 1e-3);
+      check("Custom yx shell volY matches washer volY", Math.abs(custYX.volY - expectedVolY) < 1e-2);
     }
   });
 })();
