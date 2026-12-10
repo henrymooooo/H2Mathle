@@ -836,3 +836,111 @@ test("H2Grader.mergeSyncState merges days, parts, notes, and practiceSolved", ()
     Q_REMOTE: { solvedAt: "2026-12-10" }
   });
 });
+
+test("era-aware deterministic daily seeding preserves history and avoids repeats", () => {
+  const addDays = (dayKey, n) => {
+    const [y, m, d] = dayKey.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d) + n * 86400000).toISOString().slice(0, 10);
+  };
+
+  // 1. Exact Era 0 historical snapshot (2026-11-25 through 2026-12-10)
+  const expectedEra0 = {
+    "2026-11-25": { pure: "RVHS-2026-P1-Q2", stats: "RVHS-2026-P2-Q7" },
+    "2026-11-26": { pure: "MI-2026-P1-Q4", stats: "RVHS-2025-P2-Q8" },
+    "2026-11-27": { pure: "RVHS-2026-P1-Q6", stats: "NYJC-2025-P2-Q9" },
+    "2026-11-28": { pure: "CJC-2026-P2-Q2", stats: "ASRJC-2025-P2-Q9" },
+    "2026-11-29": { pure: "MI-2025-P1-Q8", stats: "SAJC-2026-P2-Q7" },
+    "2026-11-30": { pure: "CJC-2025-P1-Q9", stats: "EJC-2025-P2-Q10" },
+    "2026-12-01": { pure: "JPJC-2025-P1-Q3", stats: "TMJC-2026-P2-Q9" },
+    "2026-12-02": { pure: "EJC-2025-P2-Q2", stats: "ACJC-2025-P2-Q11" },
+    "2026-12-03": { pure: "RVHS-2025-P1-Q13", stats: "RVHS-2025-P2-Q12" },
+    "2026-12-04": { pure: "ASRJC-2025-P1-Q2", stats: "CJC-2026-P2-Q5" },
+    "2026-12-05": { pure: "DHS-2026-P2-Q5", stats: "VJC-2026-P2-Q11" },
+    "2026-12-06": { pure: "JPJC-2025-P1-Q4", stats: "EJC-2026-P2-Q9" },
+    "2026-12-07": { pure: "RI-2026-P1-Q7", stats: "JPJC-2025-P2-Q7" },
+    "2026-12-08": { pure: "HCI-2025-P1-Q5", stats: "EJC-2026-P2-Q8" },
+    "2026-12-09": { pure: "HCI-2025-P1-Q11", stats: "CJC-2025-P2-Q6" },
+    "2026-12-10": { pure: "CJC-2026-P1-Q2", stats: "TMJC-2025-P2-Q9" }
+  };
+
+  for (const [dk, exp] of Object.entries(expectedEra0)) {
+    assert.equal(H2Grader.computeScheduledQuestion(dk, "pure").id, exp.pure, `Era 0 pure mismatch on ${dk}`);
+    assert.equal(H2Grader.computeScheduledQuestion(dk, "stats").id, exp.stats, `Era 0 stats mismatch on ${dk}`);
+  }
+
+  // 2. Era 1 (2026-12-11 onward): no repeats and full inclusion of HCI/NJC 2026
+  for (const cat of ["pure", "stats"]) {
+    const catQs = H2_QUESTIONS.filter(q => q.category === cat);
+    const added = catQs.filter(q => q.year === 2026 && (q.school === "HCI" || q.school === "NJC"));
+    assert.ok(added.length > 0, `Expected HCI/NJC 2026 ${cat} questions`);
+    for (const q of added) {
+      assert.equal(H2Grader.getQuestionDailyFrom(q), "2026-12-11");
+    }
+    const nonAdded = catQs.filter(q => !(q.year === 2026 && (q.school === "HCI" || q.school === "NJC")));
+    for (const q of nonAdded) {
+      assert.equal(H2Grader.getQuestionDailyFrom(q), "2026-11-25");
+    }
+
+    const era0Seen = new Set(Object.values(expectedEra0).map(e => e[cat]));
+    assert.equal(era0Seen.size, 16);
+
+    const era1InitialLen = (nonAdded.length - 16) + added.length;
+    const era1Seen = new Set();
+    for (let i = 0; i < era1InitialLen; i++) {
+      const dk = addDays("2026-12-11", i);
+      const q = H2Grader.computeScheduledQuestion(dk, cat);
+      assert.ok(!era0Seen.has(q.id), `${cat} repeated Era 0 question ${q.id} on ${dk}`);
+      assert.ok(!era1Seen.has(q.id), `${cat} duplicated ${q.id} in Era 1 initial deck on ${dk}`);
+      era1Seen.add(q.id);
+    }
+    assert.equal(era0Seen.size + era1Seen.size, catQs.length, `Expected full coverage across Era 0 + Era 1 for ${cat}`);
+    for (const q of added) {
+      assert.ok(era1Seen.has(q.id), `Expected new ${cat} question ${q.id} in Era 1 initial deck`);
+    }
+
+    // Next full cycle after Era 1 initial deck covers entire pool without duplicates
+    const nextCycleStart = addDays("2026-12-11", era1InitialLen);
+    const nextCycleSeen = new Set();
+    for (let i = 0; i < catQs.length; i++) {
+      const dk = addDays(nextCycleStart, i);
+      const q = H2Grader.computeScheduledQuestion(dk, cat);
+      assert.ok(!nextCycleSeen.has(q.id), `${cat} duplicated ${q.id} in Era 1 sub-cycle 1 on ${dk}`);
+      nextCycleSeen.add(q.id);
+    }
+    assert.equal(nextCycleSeen.size, catQs.length);
+  }
+
+  // 3. Future Era 2 simulation (2027-10-15) freezes all days before 2027-10-15
+  const synthetic2027 = [
+    { id: "SYN-2027-P1-Q1", year: 2027, school: "SYN", category: "pure", parts: [{ label: "(a)", marks: 1, prompt: "p", type: "self", solution: "s" }] },
+    { id: "SYN-2027-P2-Q5", year: 2027, school: "SYN", category: "stats", parts: [{ label: "(a)", marks: 1, prompt: "p", type: "self", solution: "s" }] }
+  ];
+  const extQuestions = [...H2_QUESTIONS, ...synthetic2027];
+  const extReleases = [...ctx.window.H2_DAILY_RELEASES, { from: "2027-10-15", year: 2027 }];
+
+  for (const cat of ["pure", "stats"]) {
+    let dk = "2026-11-25";
+    while (dk < "2027-10-15") {
+      const before = H2Grader.computeScheduledQuestion(dk, cat).id;
+      const after = H2Grader.computeScheduledQuestion(dk, cat, { questions: extQuestions, releases: extReleases }).id;
+      assert.equal(after, before, `Adding Era 2 altered ${cat} on ${dk}`);
+      dk = addDays(dk, 1);
+    }
+    const era2Day0 = H2Grader.computeScheduledQuestion("2027-10-15", cat, { questions: extQuestions, releases: extReleases });
+    assert.ok(era2Day0);
+
+    // Also verify exact cycle-exhaustion boundary (subOffset === 0) serves full pool + added
+    const statsCount = H2_QUESTIONS.filter(q => q.category === "stats").length;
+    const exactBoundaryDate = addDays("2026-12-11", statsCount - 16);
+    const boundaryReleases = [...ctx.window.H2_DAILY_RELEASES, { from: exactBoundaryDate, year: 2027 }];
+    const boundarySeen = new Set();
+    for (let i = 0; i < statsCount + 1; i++) {
+      const d = addDays(exactBoundaryDate, i);
+      const q = H2Grader.computeScheduledQuestion(d, "stats", { questions: extQuestions, releases: boundaryReleases });
+      assert.ok(!boundarySeen.has(q.id), `Duplicate ${q.id} at exact boundary cycle`);
+      boundarySeen.add(q.id);
+    }
+    assert.equal(boundarySeen.size, statsCount + 1);
+    assert.ok(boundarySeen.has("SYN-2027-P2-Q5"));
+  }
+});
