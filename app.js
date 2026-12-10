@@ -282,6 +282,10 @@
       badge.textContent = "Tab: Practice (Visual labs)";
       return;
     }
+    if (tab === "random" && practiceSubMode === "mastery") {
+      badge.textContent = "Tab: Practice (Mastery)";
+      return;
+    }
     badge.textContent = qId ? `Attached: ${qId}` : `Tab: ${TAB_LABELS[tab] || tab}`;
   }
   function setPageTitle(label, { prefixBrand = true } = {}) {
@@ -310,7 +314,7 @@
   };
   function getTabFromHash() {
     const slug = window.location.hash.replace(/^#\/?/, "").trim().toLowerCase();
-    if (slug === "labs" || slug.startsWith("labs/")) return "random";
+    if (slug === "labs" || slug.startsWith("labs/") || slug === "mastery") return "random";
     return HASH_TO_TAB[slug] || null;
   }
   function applyHashLabRoute() {
@@ -321,6 +325,10 @@
       if (VISUAL_LABS.some(l => l.id === subId)) activeLabId = subId;
       return true;
     }
+    if (slug === "mastery") {
+      practiceSubMode = "mastery";
+      return true;
+    }
     return false;
   }
   function syncUrlQuestion(qId, tab = currentTab) {
@@ -329,6 +337,12 @@
       if (tab === "random" && practiceSubMode === "labs") {
         url.searchParams.delete("q");
         url.hash = `#labs/${activeLabId}`;
+        window.history.replaceState(null, "", url.toString());
+        return;
+      }
+      if (tab === "random" && practiceSubMode === "mastery") {
+        url.searchParams.delete("q");
+        url.hash = "#mastery";
         window.history.replaceState(null, "", url.toString());
         return;
       }
@@ -595,6 +609,129 @@
       else if (f.seenPartial) out.set(qId, "attempted");
     }
     return out;
+  }
+
+  const PURE_TOPIC_ORDER = [
+    "Functions",
+    "Graphs & Transformations",
+    "Equations & Inequalities",
+    "Sequences & Series",
+    "Vectors",
+    "Complex Numbers",
+    "Differentiation",
+    "Maclaurin Series",
+    "Integration",
+    "Differential Equations"
+  ];
+  const STATS_TOPIC_ORDER = [
+    "Permutations & Combinations",
+    "Probability",
+    "Discrete Random Variables",
+    "Binomial Distribution",
+    "Normal Distribution",
+    "Sampling & CLT",
+    "Hypothesis Testing",
+    "Correlation & Regression"
+  ];
+
+  function getOrderedTopicsByCategory() {
+    const sortByOrder = (set, order) => [...set].sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+    const pureTopicSet = new Set();
+    const statsTopicSet = new Set();
+    for (const item of window.H2_QUESTIONS) {
+      const target = item.category === "stats" ? statsTopicSet : pureTopicSet;
+      for (const t of (item.topics || [])) target.add(t);
+    }
+    return {
+      pureTopics: sortByOrder(pureTopicSet, PURE_TOPIC_ORDER),
+      statsTopics: sortByOrder(statsTopicSet, STATS_TOPIC_ORDER)
+    };
+  }
+
+  function computeTopicMasteryData() {
+    const byId = new Map();
+    for (const q of window.H2_QUESTIONS) byId.set(q.id, q);
+    const dailySolvedSet = new Set();
+    for (const dayRec of Object.values(state.days || {})) {
+      for (const cat of ["pure", "stats"]) {
+        const rec = dayRec?.[cat];
+        if (!rec || !rec.questionId) continue;
+        const q = byId.get(rec.questionId);
+        if (q && getQuestionStatus(q, rec) === "ok") dailySolvedSet.add(rec.questionId);
+      }
+    }
+    const overall = { total: 0, daily: 0, practice: 0 };
+    const pure = { total: 0, daily: 0, practice: 0 };
+    const stats = { total: 0, daily: 0, practice: 0 };
+    const byTopic = new Map();
+    const bump = (bucket, source) => {
+      bucket.total += 1;
+      if (source === "practice") bucket.practice += 1;
+      else if (source === "daily") bucket.daily += 1;
+    };
+    for (const q of window.H2_QUESTIONS) {
+      let source = "unsolved";
+      if (isPracticeSolved(q.id)) source = "practice";
+      else if (!isPracticeUnsolved(q.id) && dailySolvedSet.has(q.id)) source = "daily";
+      bump(overall, source);
+      bump(q.category === "stats" ? stats : pure, source);
+      for (const t of (q.topics || [])) {
+        let entry = byTopic.get(t);
+        if (!entry) {
+          entry = { topic: t, category: q.category, total: 0, daily: 0, practice: 0 };
+          byTopic.set(t, entry);
+        }
+        bump(entry, source);
+      }
+    }
+    return { overall, pure, stats, byTopic };
+  }
+
+  function practiceSubSwitchHtml(activeMode) {
+    const modes = [
+      { id: "questions", label: "Questions" },
+      { id: "mastery", label: "Mastery" },
+      { id: "labs", label: "Visual labs" }
+    ];
+    return `
+      <div class="practice-sub-switch" role="tablist" aria-label="Practice mode">
+        ${modes.map(m => `<button type="button" class="practice-sub-btn${activeMode === m.id ? " active" : ""}" id="practice-sub-${m.id}" role="tab" aria-selected="${activeMode === m.id ? "true" : "false"}">${m.label}</button>`).join("")}
+      </div>
+    `;
+  }
+
+  function wirePracticeSubSwitch(container) {
+    const qBtn = container.querySelector("#practice-sub-questions");
+    const mBtn = container.querySelector("#practice-sub-mastery");
+    const lBtn = container.querySelector("#practice-sub-labs");
+    if (qBtn) {
+      qBtn.onclick = () => {
+        practiceSubMode = "questions";
+        if (!randomQuestion) pickRandom(null);
+        else renderCurrent();
+      };
+    }
+    if (mBtn) {
+      mBtn.onclick = () => {
+        practiceSubMode = "mastery";
+        renderCurrent();
+      };
+    }
+    if (lBtn) {
+      lBtn.onclick = () => {
+        const matched = findLabForTopic(randomFilters.topic);
+        if (matched) activeLabId = matched.id;
+        practiceSubMode = "labs";
+        renderCurrent();
+      };
+    }
   }
 
   function getFilteredRandomPool(cat = null, historyMap = null) {
@@ -2311,44 +2448,7 @@
       historyMap = buildQuestionHistoryMap();
       const getHist = (id) => historyMap.get(id) || "unseen";
       const filteredPool = getFilteredRandomPool(null, historyMap);
-      const PURE_TOPIC_ORDER = [
-        "Functions",
-        "Graphs & Transformations",
-        "Equations & Inequalities",
-        "Sequences & Series",
-        "Vectors",
-        "Complex Numbers",
-        "Differentiation",
-        "Maclaurin Series",
-        "Integration",
-        "Differential Equations"
-      ];
-      const STATS_TOPIC_ORDER = [
-        "Permutations & Combinations",
-        "Probability",
-        "Discrete Random Variables",
-        "Binomial Distribution",
-        "Normal Distribution",
-        "Sampling & CLT",
-        "Hypothesis Testing",
-        "Correlation & Regression"
-      ];
-      const sortByOrder = (set, order) => [...set].sort((a, b) => {
-        const ia = order.indexOf(a);
-        const ib = order.indexOf(b);
-        if (ia !== -1 && ib !== -1) return ia - ib;
-        if (ia !== -1) return -1;
-        if (ib !== -1) return 1;
-        return a.localeCompare(b);
-      });
-      const pureTopicSet = new Set();
-      const statsTopicSet = new Set();
-      for (const item of window.H2_QUESTIONS) {
-        const target = item.category === "stats" ? statsTopicSet : pureTopicSet;
-        for (const t of (item.topics || [])) target.add(t);
-      }
-      const pureTopics = sortByOrder(pureTopicSet, PURE_TOPIC_ORDER);
-      const statsTopics = sortByOrder(statsTopicSet, STATS_TOPIC_ORDER);
+      const { pureTopics, statsTopics } = getOrderedTopicsByCategory();
       const renderTopicOpt = (t) => `<option value="${t}" ${randomFilters.topic === t ? "selected" : ""}>${t}</option>`;
       const allSchools = [...new Set(window.H2_QUESTIONS.map(x => x.school).filter(Boolean))].sort();
       const scopedPool = getScopedPracticePool();
@@ -2371,10 +2471,7 @@
       banner.innerHTML = `
         <div class="practice-banner-head">
           <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">${scopeLabel} &middot; ${solvedInScope} / ${scopedPool.length} solved</span></span>
-          <div class="practice-sub-switch" role="tablist" aria-label="Practice mode">
-            <button type="button" class="practice-sub-btn active" id="practice-sub-questions" role="tab" aria-selected="true">Questions</button>
-            <button type="button" class="practice-sub-btn" id="practice-sub-labs" role="tab" aria-selected="false">Visual labs</button>
-          </div>
+          ${practiceSubSwitchHtml("questions")}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <button class="btn" id="rnd-match" title="Random question matching filters">Random (${filteredPool.length})</button>
@@ -2401,12 +2498,7 @@
         </div>
       `;
       wrap.appendChild(banner);
-      banner.querySelector("#practice-sub-labs").onclick = () => {
-        const matched = findLabForTopic(randomFilters.topic);
-        if (matched) activeLabId = matched.id;
-        practiceSubMode = "labs";
-        renderCurrent();
-      };
+      wirePracticeSubSwitch(banner);
       const topicLab = findLabForTopic(randomFilters.topic);
       if (topicLab) {
         const labPrompt = document.createElement("div");
@@ -4578,6 +4670,129 @@
     refreshSnapshotPreview();
   }
 
+  function renderPracticeMasteryView() {
+    if (labsResizeObserver) {
+      labsResizeObserver.disconnect();
+      labsResizeObserver = null;
+    }
+    setPageTitle("Topic Mastery");
+    activeQuestionId = null;
+    updateScratchpadCounter(null);
+    syncOpenDrawers();
+    syncFeedbackContext();
+    updateMetaBar();
+    syncUrlQuestion(null, "random");
+
+    const main = document.getElementById("main-content");
+    main.innerHTML = "";
+    const wrap = document.createElement("div");
+    wrap.className = "animate-in";
+    main.appendChild(wrap);
+
+    const { pureTopics, statsTopics } = getOrderedTopicsByCategory();
+    const { overall, pure, stats, byTopic } = computeTopicMasteryData();
+    const overallSolved = overall.daily + overall.practice;
+    const overallPct = overall.total ? Math.round((overallSolved / overall.total) * 100) : 0;
+    const remaining = Math.max(0, overall.total - overallSolved);
+
+    const renderBar = (bucket) => {
+      const total = bucket.total || 0;
+      const dailyPct = total ? (bucket.daily / total) * 100 : 0;
+      const practicePct = total ? (bucket.practice / total) * 100 : 0;
+      const solved = bucket.daily + bucket.practice;
+      const rem = Math.max(0, total - solved);
+      const isComplete = total > 0 && solved >= total;
+      return `
+        <div class="mastery-bar${isComplete ? " is-complete" : ""}" role="progressbar" aria-valuenow="${solved}" aria-valuemin="0" aria-valuemax="${total}" title="${bucket.daily} Daily · ${bucket.practice} Practice · ${rem} Remaining">
+          <span class="mastery-bar-seg is-daily" style="width:${dailyPct.toFixed(2)}%"></span>
+          <span class="mastery-bar-seg is-practice" style="width:${practicePct.toFixed(2)}%"></span>
+        </div>
+      `;
+    };
+
+    const banner = document.createElement("div");
+    banner.className = "random-banner";
+    banner.innerHTML = `
+      <div class="practice-banner-head">
+        <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">Topic mastery &middot; ${overallSolved} / ${overall.total} solved (${overallPct}%)</span></span>
+        ${practiceSubSwitchHtml("mastery")}
+      </div>
+      <div class="mastery-legend" aria-label="Mastery bar color legend">
+        <span class="mastery-legend-item"><span class="mastery-swatch is-daily" aria-hidden="true"></span>Daily (${overall.daily})</span>
+        <span class="mastery-legend-item"><span class="mastery-swatch is-practice" aria-hidden="true"></span>Practice (${overall.practice})</span>
+        <span class="mastery-legend-item"><span class="mastery-swatch is-remaining" aria-hidden="true"></span>Remaining (${remaining})</span>
+      </div>
+      ${renderBar(overall)}
+    `;
+    wrap.appendChild(banner);
+    wirePracticeSubSwitch(banner);
+
+    const renderCategorySection = (title, topics, catBucket) => {
+      const catSolved = catBucket.daily + catBucket.practice;
+      const catPct = catBucket.total ? Math.round((catSolved / catBucket.total) * 100) : 0;
+      const card = document.createElement("section");
+      card.className = "card mastery-card";
+      const rowsHtml = topics.map(topic => {
+        const t = byTopic.get(topic) || { topic, total: 0, daily: 0, practice: 0 };
+        const solved = t.daily + t.practice;
+        const pct = t.total ? Math.round((solved / t.total) * 100) : 0;
+        const mastered = t.total > 0 && solved >= t.total;
+        const sourceParts = [];
+        if (t.daily > 0) sourceParts.push(`${t.daily} Daily`);
+        if (t.practice > 0) sourceParts.push(`${t.practice} Practice`);
+        const sourceText = sourceParts.length ? sourceParts.join(" · ") : "Not started";
+        return `
+          <div class="mastery-topic-row${mastered ? " is-mastered" : ""}">
+            <div class="mastery-topic-top">
+              <div class="mastery-topic-name-wrap">
+                <button type="button" class="mastery-topic-link" data-mastery-topic="${escapeHtml(topic)}" title="Practice ${escapeHtml(topic)} questions">${escapeHtml(topic)} &rarr;</button>
+                ${mastered ? '<span class="mastery-badge">Mastered</span>' : ""}
+              </div>
+              <div class="mastery-topic-meta">
+                <span class="mastery-topic-sources">${sourceText}</span>
+                <span class="mastery-topic-count">${solved} / ${t.total} <em>(${pct}%)</em></span>
+              </div>
+            </div>
+            ${renderBar(t)}
+          </div>
+        `;
+      }).join("");
+
+      card.innerHTML = `
+        <div class="mastery-card-head">
+          <div class="mastery-card-title-row">
+            <h2 class="mastery-card-title">${title}</h2>
+            <span class="mastery-card-subtotal">${catSolved} / ${catBucket.total} (${catPct}%)</span>
+          </div>
+          ${renderBar(catBucket)}
+        </div>
+        <div class="mastery-topic-list">
+          ${rowsHtml}
+        </div>
+      `;
+      card.querySelectorAll("[data-mastery-topic]").forEach(btn => {
+        btn.onclick = () => {
+          randomFilters.topic = btn.dataset.masteryTopic;
+          randomFilters.status = "all";
+          practiceSubMode = "questions";
+          pickRandom(null);
+        };
+      });
+      wrap.appendChild(card);
+    };
+
+    const grid = document.createElement("div");
+    grid.className = "mastery-grid";
+    wrap.appendChild(grid);
+    const appendToGrid = (title, topics, bucket) => {
+      const prevLen = wrap.children.length;
+      renderCategorySection(title, topics, bucket);
+      if (wrap.children.length > prevLen) grid.appendChild(wrap.lastElementChild);
+    };
+    if (pureTopics.length) appendToGrid("Pure Mathematics", pureTopics, pure);
+    if (statsTopics.length) appendToGrid("Probability & Statistics", statsTopics, stats);
+  }
+
   async function renderVisualLabsView() {
     if (labsResizeObserver) {
       labsResizeObserver.disconnect();
@@ -4605,10 +4820,7 @@
     banner.innerHTML = `
       <div class="practice-banner-head">
         <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">Visual labs (Syllabus 9758)</span></span>
-        <div class="practice-sub-switch" role="tablist" aria-label="Practice mode">
-          <button type="button" class="practice-sub-btn" id="practice-sub-questions" role="tab" aria-selected="false">Questions</button>
-          <button type="button" class="practice-sub-btn active" id="practice-sub-labs" role="tab" aria-selected="true">Visual labs</button>
-        </div>
+        ${practiceSubSwitchHtml("labs")}
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
         <button type="button" class="btn" id="vl-practice-topic">Practice ${escapeHtml(activeMeta.topic)} questions &rarr;</button>
@@ -4616,11 +4828,7 @@
     `;
     wrap.appendChild(banner);
 
-    banner.querySelector("#practice-sub-questions").onclick = () => {
-      practiceSubMode = "questions";
-      if (!randomQuestion) pickRandom(null);
-      else renderCurrent();
-    };
+    wirePracticeSubSwitch(banner);
     banner.querySelector("#vl-practice-topic").onclick = () => {
       randomFilters.topic = activeMeta.topic;
       practiceSubMode = "questions";
@@ -4703,7 +4911,7 @@
       b.classList.toggle("active", active);
       b.setAttribute("aria-selected", active ? "true" : "false");
     });
-    if (tab === "random" && practiceSubMode !== "labs" && (!randomQuestion || !keepRandom)) pickRandom();
+    if (tab === "random" && practiceSubMode !== "labs" && practiceSubMode !== "mastery" && (!randomQuestion || !keepRandom)) pickRandom();
     else renderCurrent();
     if (tab === "calendar" || tab === "mistakes") updateScratchpadCounter(null);
   }
@@ -4738,6 +4946,7 @@
       renderQuestionView(q, rec, { dayKey: today });
     } else if (currentTab === "random") {
       if (practiceSubMode === "labs") renderVisualLabsView();
+      else if (practiceSubMode === "mastery") renderPracticeMasteryView();
       else renderQuestionView(randomQuestion, randomState, { isRandom: true });
     } else if (currentTab === "calendar") {
       renderCalendarView();
@@ -4948,6 +5157,9 @@
       if (targetTab && targetTab !== currentTab) {
         if (targetTab === "random") practiceSubMode = "questions";
         switchTab(targetTab);
+      } else if (targetTab === "random" && practiceSubMode !== "questions") {
+        practiceSubMode = "questions";
+        switchTab("random", true);
       }
     });
 
