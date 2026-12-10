@@ -703,3 +703,35 @@ test("visual labs math self-checks", () => {
     assert.ok(r.ok, `Lab check failed: ${r.name}`);
   }
 });
+
+test("gc.js graph root precision and domain-boundary detection", () => {
+  const safeEval = (expr) => (x) => {
+    try { return H2GC.math.evalNumExpr(expr, { x }, false); } catch (_) { return NaN; }
+  };
+
+  const y1Roots = H2GC.math.findBracketedRoots(safeEval("3x*sqrt(1-2x)"), -0.090202, 0.85105);
+  assert.equal(y1Roots.length, 2, `Expected 2 roots for 3x*sqrt(1-2x), got ${JSON.stringify(y1Roots)}`);
+  assert.equal(y1Roots[0], 0);
+  approx(y1Roots[1], 0.5, 1e-12, "3x*sqrt(1-2x) domain-boundary root");
+
+  const inter = H2GC.math.findBracketedRoots(safeEval("3x*sqrt(1-2x) - sqrt(3)*x"), -0.090202, 0.85105);
+  assert.equal(inter.length, 2, `Expected 2 intersections, got ${JSON.stringify(inter)}`);
+  assert.equal(inter[0], 0);
+  approx(inter[1], 1 / 3, 1e-12, "3x*sqrt(1-2x) = sqrt(3)*x");
+
+  const leftBdRoots = H2GC.math.findBracketedRoots(safeEval("sqrt(x - 0.5)"), 0, 2);
+  assert.equal(leftBdRoots.length, 1);
+  approx(leftBdRoots[0], 0.5, 1e-12, "sqrt(x - 0.5) left domain-boundary root");
+
+  const liftedBdRoots = H2GC.math.findBracketedRoots(safeEval("sqrt(1 - 2x) + 1"), -1, 1);
+  assert.equal(liftedBdRoots.length, 0);
+
+  const lnRoots = H2GC.math.findBracketedRoots(safeEval("ln(x)"), -1, 2);
+  assert.equal(lnRoots.length, 1);
+  approx(lnRoots[0], 1, 1e-12, "ln(x) root");
+
+  const bd = H2GC.math.findDomainBoundary(safeEval("3x*sqrt(1-2x)"), 0.498, 0.501);
+  assert.ok(bd, "Expected valid domain boundary");
+  approx(bd.x, 0.5, 1e-12, "domain boundary x");
+  assert.ok(Math.abs(bd.y) < 1e-6, `Expected domain boundary y near 0, got ${bd.y}`);
+});
