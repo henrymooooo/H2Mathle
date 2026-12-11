@@ -944,3 +944,44 @@ test("era-aware deterministic daily seeding preserves history and avoids repeats
     assert.ok(boundarySeen.has("SYN-2027-P2-Q5"));
   }
 });
+
+test("gc.js squareWindow preserves 1:1 aspect ratio without clipping", () => {
+  const { squareWindow } = H2GC.math;
+
+  // Landscape (700x245) keeps Y = [-4, 4] and expands X proportionally
+  const sqLand = squareWindow({ xmin: -4, xmax: 4, ymin: -4, ymax: 4 }, 700, 245, false);
+  approx(sqLand.ymin, -4, 1e-12, "landscape ymin");
+  approx(sqLand.ymax, 4, 1e-12, "landscape ymax");
+  approx(700 / (sqLand.xmax - sqLand.xmin), 245 / (sqLand.ymax - sqLand.ymin), 1e-12, "landscape 1:1 scale");
+
+  // Portrait (200x245) keeps X = [-4, 4] and expands Y proportionally
+  const sqPort = squareWindow({ xmin: -4, xmax: 4, ymin: -4, ymax: 4 }, 200, 245, false);
+  approx(sqPort.xmin, -4, 1e-12, "portrait xmin");
+  approx(sqPort.xmax, 4, 1e-12, "portrait xmax");
+  approx(200 / (sqPort.xmax - sqPort.xmin), 245 / (sqPort.ymax - sqPort.ymin), 1e-12, "portrait 1:1 scale");
+
+  // Vertically-tight window expands Y so X is never clipped
+  const tight = squareWindow({ xmin: -20, xmax: 20, ymin: -2, ymax: 2 }, 700, 245, false);
+  approx(tight.xmin, -20, 1e-12, "tight xmin");
+  approx(tight.xmax, 20, 1e-12, "tight xmax");
+  assert.ok(tight.ymin <= -2 && tight.ymax >= 2, "tight Y should expand");
+  approx(700 / (tight.xmax - tight.xmin), 245 / (tight.ymax - tight.ymin), 1e-12, "tight 1:1 scale");
+
+  // Resize round-trip with preserveY = true keeps Y and center fixed
+  const r1 = squareWindow({ xmin: -3, xmax: 5, ymin: -1, ymax: 3 }, 700, 245, false);
+  const r2 = squareWindow(r1, 400, 245, true);
+  approx(400 / (r2.xmax - r2.xmin), 245 / (r2.ymax - r2.ymin), 1e-12, "resized 1:1 scale");
+  approx(r2.ymin, r1.ymin, 1e-12, "resize preserves ymin");
+  approx(r2.ymax, r1.ymax, 1e-12, "resize preserves ymax");
+  approx(0.5 * (r2.xmin + r2.xmax), 0.5 * (r1.xmin + r1.xmax), 1e-12, "resize preserves cx");
+  const r3 = squareWindow(r2, 700, 245, true);
+  approx(r3.xmin, r1.xmin, 1e-12, "round-trip xmin");
+  approx(r3.xmax, r1.xmax, 1e-12, "round-trip xmax");
+  approx(r3.ymin, r1.ymin, 1e-12, "round-trip ymin");
+  approx(r3.ymax, r1.ymax, 1e-12, "round-trip ymax");
+
+  // Invalid dimensions return the input window unchanged
+  const orig = { xmin: -4, xmax: 4, ymin: -4, ymax: 4 };
+  assert.deepEqual(squareWindow(orig, 0, 245), orig);
+  assert.deepEqual(squareWindow(orig, 700, 0), orig);
+});
