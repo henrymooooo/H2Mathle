@@ -1,11 +1,13 @@
 importScripts("./banks/manifest.js");
 
-const CACHE_NAME = "h2-daily-math-v21";
+const CACHE_NAME = "h2-daily-math-v22";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
   "./favicon.svg",
+  "./apple-touch-icon.png",
+  "./icon-192.png",
   "./manifest.json",
   "./questions.js",
   "./banks/manifest.js",
