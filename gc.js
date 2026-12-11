@@ -665,6 +665,24 @@
     return roots;
   }
 
+  function squareWindow(w, width, height, preserveY = false) {
+    if (!w || !(width > 0 && height > 0)) return w;
+    const spanX = w.xmax - w.xmin;
+    const spanY = w.ymax - w.ymin;
+    if (!(spanX > 0 && spanY > 0)) return w;
+    const cx = 0.5 * (w.xmin + w.xmax);
+    const cy = 0.5 * (w.ymin + w.ymax);
+    let hx = 0.5 * spanX;
+    let hy = 0.5 * spanY;
+    const aspect = width / height;
+    if (preserveY || hx / hy < aspect) {
+      hx = hy * aspect;
+    } else {
+      hy = hx / aspect;
+    }
+    return { xmin: cx - hx, xmax: cx + hx, ymin: cy - hy, ymax: cy + hy };
+  }
+
   // ---------- 2. UI BUILDER ----------
   let redrawGraphFn = null;
   let isGraphTabActiveFn = () => false;
@@ -966,6 +984,7 @@
               <div class="gc-actions">
                 <button type="button" class="gc-btn gc-btn-sm" id="gc-gr-zin">Zoom +</button>
                 <button type="button" class="gc-btn gc-btn-sm" id="gc-gr-zout">Zoom &minus;</button>
+                <button type="button" class="gc-btn gc-btn-sm" id="gc-gr-square" title="Equal X and Y scale (1:1)">1:1</button>
                 <button type="button" class="gc-btn gc-btn-sm" id="gc-gr-zreset">Reset</button>
                 <button type="button" class="gc-btn gc-btn-sm" id="gc-gr-zeros">Zeros (Y1)</button>
                 <button type="button" class="gc-btn gc-btn-sm" id="gc-gr-intersect">Intersect</button>
@@ -1435,6 +1454,9 @@
     const findingsEl = q("#gc-gr-findings");
     let hoverMouseX = null;
     let panDrag = null;
+    let keepSquare = true;
+    let hasFittedCanvas = false;
+    let lastAspect = null;
 
     function getWin() {
       const xmin = numVal("#gc-gr-xmin");
@@ -1454,8 +1476,8 @@
       q("#gc-gr-ymax").value = Number(w.ymax.toPrecision(5));
     }
 
-    function niceStep(span) {
-      const raw = span / 6;
+    function niceStep(span, px = 245) {
+      const raw = span / Math.max(2, px / 42);
       const mag = Math.pow(10, Math.floor(Math.log10(raw)));
       const r = raw / mag;
       if (r < 1.5) return 1 * mag;
@@ -1466,21 +1488,36 @@
 
     function drawGraph() {
       const rect = canvas.getBoundingClientRect();
-      if (!rect.width) return;
+      if (!rect.width || !rect.height) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
       gCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       gCtx.clearRect(0, 0, rect.width, rect.height);
 
+      const W = rect.width, H = rect.height;
+      const aspect = W / H;
+      if (keepSquare) {
+        if (!hasFittedCanvas) {
+          try { setWin(squareWindow(getWin(), W, H, false)); } catch (_) {}
+          hasFittedCanvas = true;
+          lastAspect = aspect;
+        } else if (lastAspect !== null && Math.abs(aspect - lastAspect) > 1e-3) {
+          try { setWin(squareWindow(getWin(), W, H, true)); } catch (_) {}
+          lastAspect = aspect;
+        }
+      }
+
       let win;
       try { win = getWin(); } catch (_) { return; }
-      const W = rect.width, H = rect.height;
       const toSx = (x) => ((x - win.xmin) / (win.xmax - win.xmin)) * W;
       const toSy = (y) => H - ((y - win.ymin) / (win.ymax - win.ymin)) * H;
 
-      const xStep = niceStep(win.xmax - win.xmin);
-      const yStep = niceStep(win.ymax - win.ymin);
+      const pxPerX = W / (win.xmax - win.xmin);
+      const pxPerY = H / (win.ymax - win.ymin);
+      const isSquareScale = Math.abs(pxPerX - pxPerY) / Math.max(pxPerX, pxPerY) < 0.01;
+      const yStep = niceStep(win.ymax - win.ymin, H);
+      const xStep = isSquareScale ? yStep : niceStep(win.xmax - win.xmin, W);
       gCtx.lineWidth = 1;
       gCtx.strokeStyle = "rgba(30, 58, 95, 0.09)";
       for (let gx = Math.ceil(win.xmin / xStep) * xStep, n = 0; gx <= win.xmax && n < 200; n++) {
@@ -1597,8 +1634,16 @@
       }
     }
 
-    ["#gc-gr-y1", "#gc-gr-y2", "#gc-gr-xmin", "#gc-gr-xmax", "#gc-gr-ymin", "#gc-gr-ymax"].forEach(s => {
+    ["#gc-gr-y1", "#gc-gr-y2"].forEach(s => {
       q(s).oninput = () => { findingsEl.style.display = "none"; drawGraph(); };
+    });
+    ["#gc-gr-xmin", "#gc-gr-xmax", "#gc-gr-ymin", "#gc-gr-ymax"].forEach(s => {
+      q(s).oninput = () => {
+        keepSquare = false;
+        hasFittedCanvas = true;
+        findingsEl.style.display = "none";
+        drawGraph();
+      };
     });
     const zoomGraph = (factor) => {
       try {
@@ -1611,7 +1656,33 @@
     };
     q("#gc-gr-zin").onclick = () => zoomGraph(0.7);
     q("#gc-gr-zout").onclick = () => zoomGraph(1.4);
-    q("#gc-gr-zreset").onclick = () => { setWin({ xmin: -4, xmax: 4, ymin: -4, ymax: 4 }); drawGraph(); };
+    q("#gc-gr-square").onclick = () => {
+      keepSquare = true;
+      hasFittedCanvas = true;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width && rect.height) {
+        try {
+          setWin(squareWindow(getWin(), rect.width, rect.height, false));
+          lastAspect = rect.width / rect.height;
+        } catch (_) {}
+      }
+      drawGraph();
+    };
+    q("#gc-gr-zreset").onclick = () => {
+      keepSquare = true;
+      const base = { xmin: -4, xmax: 4, ymin: -4, ymax: 4 };
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width && rect.height) {
+        setWin(squareWindow(base, rect.width, rect.height, false));
+        hasFittedCanvas = true;
+        lastAspect = rect.width / rect.height;
+      } else {
+        setWin(base);
+        hasFittedCanvas = false;
+        lastAspect = null;
+      }
+      drawGraph();
+    };
 
     q("#gc-gr-zeros").onclick = () => {
       findingsEl.style.display = "flex";
@@ -1717,7 +1788,8 @@
       fnInt,
       nDeriv,
       findDomainBoundary,
-      findBracketedRoots
+      findBracketedRoots,
+      squareWindow
     }
   };
 })();
