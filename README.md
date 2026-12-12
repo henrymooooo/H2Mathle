@@ -8,7 +8,7 @@ Live app: https://www.h2mathle.com
 
 ## Features
 
-Daily practice resets at 6:00 AM SGT and gives 1 Pure and 1 Statistics question from a bank of 727 questions (523 Pure, 204 Statistics). Questions follow a deterministic daily cycle, so everyone gets the same questions on a given day with no repeats until a full cycle finishes.
+Daily practice resets at 6:00 AM SGT and gives 1 Pure and 1 Statistics question from a bank of 771 questions (554 Pure, 217 Statistics). Questions follow a deterministic daily cycle, so everyone gets the same questions on a given day with no repeats until a full cycle finishes.
 
 The Calendar tab tracks daily completion (`0/2`), streaks, and monthly history using `Done`, `Partially Complete`, and `Incomplete` states so finishing a question still counts even if you got parts wrong. You can also export and restore your progress as a `.json` file.
 
@@ -38,7 +38,7 @@ A few extra study tools stay hidden until you open them:
 - `gc.js`: standalone built-in calculator engine and drawer (distributions, hypothesis tests, regression, linear and polynomial solvers, numerical calculus, and graph canvas).
 - `labs/*.js`: lazy-loaded visual lab modules (`shared.js`, `integration.js`, `vectors.js`, `complex.js`, `graphs.js`, `functions.js`, `stats.js`) for the Practice tab.
 - `questions.js`: question registry (`window.registerQuestions`).
-- `banks/manifest.js`, `banks/2025/*.js`, and `banks/2026/*.js`: 2025 and 2026 JC prelim question banks (64 papers, 727 questions).
+- `banks/manifest.js`, `banks/2025/*.js`, and `banks/2026/*.js`: 2025 and 2026 JC prelim question banks (68 papers, 771 questions).
 - `PROMPT-GUIDE.MD`: LLM prompt template for converting past-paper PDFs into question bank `.js` files.
 - `sw.js`: network-first Service Worker with offline cache fallback.
 - `tests/math.test.js`: automated Node test suite for the math evaluator, grader, calculator, escaping, and question bank self-check.
