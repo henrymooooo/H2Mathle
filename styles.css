@@ -1226,9 +1226,37 @@ body::before {
 .q-snap-btn:active {
   transform: scale(0.95);
 }
-.snap-icon {
+.snap-icon,
+.bookmark-icon {
   display: inline-block;
   flex-shrink: 0;
+}
+
+.q-bookmark-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-left: 2px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.q-bookmark-btn:hover,
+.q-bookmark-btn:focus-visible,
+.q-bookmark-btn.bookmarked {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.q-bookmark-btn:active {
+  transform: scale(0.95);
 }
 
 .snap-modal {
@@ -2041,6 +2069,29 @@ summary:focus-visible {
 .flagged-toggle-btn:hover {
   opacity: 0.82;
 }
+.bookmarks-panel .flagged-toggle-btn {
+  color: var(--accent);
+}
+.bookmark-progress-pill,
+.bookmark-day-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--sans);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 3px;
+}
+.bookmark-progress-pill {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+}
+.bookmark-day-pill {
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}
 .flagged-chevron {
   font-size: 0.82rem;
   width: 12px;
@@ -2822,6 +2873,7 @@ summary:focus-visible {
   .keypad,
   .part-actions,
   .q-snap-btn,
+  .q-bookmark-btn,
   .snap-modal,
   .q-timer-wrap,
   .btn {
