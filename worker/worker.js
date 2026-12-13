@@ -51,7 +51,8 @@ function validateSyncState(state) {
     isPlainObject(state) &&
     isPlainObject(state.days) &&
     (state.notes === undefined || isPlainObject(state.notes)) &&
-    (state.practiceSolved === undefined || isPlainObject(state.practiceSolved))
+    (state.practiceSolved === undefined || isPlainObject(state.practiceSolved)) &&
+    (state.bookmarks === undefined || isPlainObject(state.bookmarks))
   );
 }
 

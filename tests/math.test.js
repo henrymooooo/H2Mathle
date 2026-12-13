@@ -1114,3 +1114,72 @@ test("gc.js findIntersections snaps domain-boundary endpoints without hiding sma
   assert.equal(tinyHits[0].x, 1);
   approx(tinyHits[0].y, 1e-6, 1e-15, "tiny non-zero y preserved");
 });
+
+test("sanitizeBackupState and mergeSyncState preserve and merge bookmarks", () => {
+  assert.equal(H2Grader.sanitizeBackupState({ days: {}, bookmarks: [] }), null);
+
+  const sanitized = H2Grader.sanitizeBackupState({
+    days: {},
+    bookmarks: {
+      "HCI-2026-P2-Q4": {
+        savedAt: 1797169400000,
+        dayKey: null,
+        parts: { 0: { status: "ok", attempts: 2, userInputs: ["x"] }, bad: "skip" }
+      },
+      "RI-2026-P1-Q1": {
+        savedAt: "invalid",
+        dayKey: "2026-12-13",
+        parts: { 0: { status: "ok" } }
+      },
+      INVALID_ENTRY: "not-an-object"
+    }
+  });
+  assert.deepEqual(Object.keys(sanitized.bookmarks), ["HCI-2026-P2-Q4", "RI-2026-P1-Q1"]);
+  assert.equal(sanitized.bookmarks["HCI-2026-P2-Q4"].savedAt, 1797169400000);
+  assert.equal(sanitized.bookmarks["HCI-2026-P2-Q4"].dayKey, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(sanitized.bookmarks["HCI-2026-P2-Q4"].parts)), {
+    0: { status: "ok", attempts: 2, userInputs: ["x"] }
+  });
+  assert.equal(sanitized.bookmarks["RI-2026-P1-Q1"].savedAt, 0);
+  assert.equal(sanitized.bookmarks["RI-2026-P1-Q1"].dayKey, "2026-12-13");
+  assert.deepEqual(JSON.parse(JSON.stringify(sanitized.bookmarks["RI-2026-P1-Q1"].parts)), {});
+
+  const merged = JSON.parse(JSON.stringify(H2Grader.mergeSyncState(
+    {
+      days: {},
+      bookmarks: {
+        Q_LOCAL: { savedAt: 100, dayKey: null, parts: { 0: { status: "ok", attempts: 1 } } },
+        Q_SHARED: {
+          savedAt: 200,
+          dayKey: null,
+          parts: {
+            0: { status: "ok", attempts: 1 },
+            1: { status: "open", attempts: 1, userInputs: ["2x"] }
+          }
+        }
+      }
+    },
+    {
+      days: {},
+      bookmarks: {
+        Q_REMOTE: { savedAt: 300, dayKey: "2026-12-13", parts: {} },
+        Q_SHARED: {
+          savedAt: 500,
+          dayKey: null,
+          parts: {
+            0: { status: "open", attempts: 0 },
+            1: { status: "ok", attempts: 2 },
+            2: { status: "bad", attempts: 5, revealed: true }
+          }
+        }
+      }
+    }
+  )));
+
+  assert.deepEqual(Object.keys(merged.bookmarks).sort(), ["Q_LOCAL", "Q_REMOTE", "Q_SHARED"]);
+  assert.equal(merged.bookmarks.Q_REMOTE.dayKey, "2026-12-13");
+  assert.equal(merged.bookmarks.Q_SHARED.savedAt, 500);
+  assert.equal(merged.bookmarks.Q_SHARED.parts[0].status, "ok");
+  assert.equal(merged.bookmarks.Q_SHARED.parts[1].status, "ok");
+  assert.equal(merged.bookmarks.Q_SHARED.parts[2].status, "bad");
+});

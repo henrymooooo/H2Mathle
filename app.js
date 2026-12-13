@@ -164,6 +164,10 @@
     return `<svg class="snap-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4.5 1.5v11a1 1 0 0 0 1 1h9M1.5 4.5h10a1 1 0 0 1 1 1v9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
 
+  function bookmarkIconSvg(filled = false) {
+    return `<svg class="bookmark-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 2.5h8a.5.5 0 0 1 .5.5v10.5L8 10.6 3.5 13.5V3a.5.5 0 0 1 .5-.5z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
   function showSolverRankToast(rank, mode) {
     try {
       if (activeSolveToastTimer) {
@@ -404,11 +408,12 @@
           if (!parsed.days || typeof parsed.days !== "object") parsed.days = {};
           if (!parsed.notes || typeof parsed.notes !== "object") parsed.notes = {};
           if (!parsed.practiceSolved || typeof parsed.practiceSolved !== "object") parsed.practiceSolved = {};
+          if (!parsed.bookmarks || typeof parsed.bookmarks !== "object") parsed.bookmarks = {};
           return parsed;
         }
       }
     } catch (_) {}
-    return { days: {}, notes: {}, practiceSolved: {} };
+    return { days: {}, notes: {}, practiceSolved: {}, bookmarks: {} };
   }
 
   function saveState(markSyncDirty = true) {
@@ -483,6 +488,7 @@
   let studyLogMode = "mistakes";
   let flaggedSort = "date-desc";
   let flaggedPanelOpen = true;
+  let bookmarksPanelOpen = null;
   let activeMathField = null;
   let activeQuestionId = null;
   let qTimer = { questionId: null, elapsedSec: 0, running: false, intervalId: null };
@@ -535,6 +541,59 @@
     else delete map[qId];
     saveState();
     trackEvent({ type: "event", name: done ? "practice_mark_solved" : "practice_unmark" });
+  }
+
+  function cloneParts(parts) {
+    if (!parts || typeof parts !== "object" || Array.isArray(parts)) return {};
+    try { return JSON.parse(JSON.stringify(parts)); } catch (_) { return {}; }
+  }
+
+  function ensureBookmarks() {
+    if (!state.bookmarks || typeof state.bookmarks !== "object" || Array.isArray(state.bookmarks)) {
+      state.bookmarks = {};
+    }
+    return state.bookmarks;
+  }
+
+  function isBookmarked(qId) {
+    return Boolean(state.bookmarks && state.bookmarks[qId]);
+  }
+
+  function setBookmark(qId, record, dayKey = null) {
+    const cleanDayKey = (dayKey && DAY_KEY_RE.test(dayKey)) ? dayKey : null;
+    ensureBookmarks()[qId] = {
+      savedAt: Date.now(),
+      dayKey: cleanDayKey,
+      parts: cleanDayKey ? {} : cloneParts(record && record.parts)
+    };
+    saveState();
+    trackEvent({ type: "event", name: "question_bookmark" });
+  }
+
+  function removeBookmark(qId) {
+    if (state.bookmarks && state.bookmarks[qId]) {
+      delete state.bookmarks[qId];
+      saveState();
+    }
+  }
+
+  function syncBookmarkProgress(qId, record) {
+    const bm = state.bookmarks && state.bookmarks[qId];
+    if (!bm || bm.dayKey || !record || record.questionId !== qId) return;
+    const nextParts = cloneParts(record.parts);
+    if (JSON.stringify(bm.parts || {}) !== JSON.stringify(nextParts)) {
+      bm.parts = nextParts;
+      saveState();
+    }
+  }
+
+  function makePracticeState(qId, focusFlaggedParts = null) {
+    const hasFocus = Array.isArray(focusFlaggedParts) && focusFlaggedParts.length > 0;
+    const bm = !hasFocus ? (state.bookmarks && state.bookmarks[qId]) : null;
+    const parts = bm && !bm.dayKey && bm.parts ? cloneParts(bm.parts) : {};
+    const rec = { questionId: qId, parts };
+    if (hasFocus) rec.focusFlaggedParts = focusFlaggedParts.slice();
+    return rec;
   }
 
   const DAY_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -2335,6 +2394,7 @@
         btn.onclick = () => {
           pState.revealed = true;
           if (!isRandom) saveState();
+          else syncBookmarkProgress(record.questionId, record);
           if (qMeta) trackQuestionProgress(qMeta.q, record, qMeta.mode, "reveal");
           renderPartCard(pCard, part, idx, record, isRandom, qMeta);
         };
@@ -2353,6 +2413,7 @@
             const prevQStatus = qMeta ? getQuestionStatus(qMeta.q, record) : null;
             pState.status = b.dataset.grade;
             if (!isRandom) saveState();
+            else syncBookmarkProgress(record.questionId, record);
             if (qMeta) trackQuestionProgress(qMeta.q, record, qMeta.mode, pState.status === "ok" ? "self_ok" : "self_bad", prevQStatus);
             renderPartCard(pCard, part, idx, record, isRandom, qMeta);
             pCard.classList.add(pState.status === "ok" ? "pop-ok" : "shake");
@@ -2532,6 +2593,7 @@
         }
       }
       if (!isRandom) saveState();
+      else syncBookmarkProgress(record.questionId, record);
       if (qMeta && pState.attempts > prevAttempts) {
         trackQuestionProgress(qMeta.q, record, qMeta.mode, pState.status === "ok" ? "check_ok" : "check_bad", prevQStatus);
       }
@@ -2547,6 +2609,7 @@
     revealBtn.onclick = () => {
       pState.revealed = !pState.revealed;
       if (!isRandom) saveState();
+      else syncBookmarkProgress(record.questionId, record);
       if (qMeta && pState.revealed) trackQuestionProgress(qMeta.q, record, qMeta.mode, "reveal");
       renderPartCard(pCard, part, idx, record, isRandom, qMeta);
     };
@@ -2575,6 +2638,7 @@
           pState.status = "ok";
           pState.feedback = { type: "ok", text: "Manually marked as equivalent" };
           if (!isRandom) saveState();
+          else syncBookmarkProgress(record.questionId, record);
           if (qMeta) trackQuestionProgress(qMeta.q, record, qMeta.mode, "override_ok", prevQStatus);
           renderPartCard(pCard, part, idx, record, isRandom, qMeta);
           pCard.classList.add("pop-ok");
@@ -2687,8 +2751,9 @@
       banner.querySelector("#q-jump").onchange = (e) => {
         const chosen = window.H2_QUESTIONS.find(x => x.id === e.target.value);
         if (chosen) {
+          if (randomQuestion) syncBookmarkProgress(randomQuestion.id, randomState);
           randomQuestion = chosen;
-          randomState = { questionId: chosen.id, parts: {} };
+          randomState = makePracticeState(chosen.id);
           renderCurrent();
         }
       };
@@ -2749,6 +2814,7 @@
     }
     const card = document.createElement("div");
     card.className = "card";
+    const bookmarked = isBookmarked(q.id);
     card.innerHTML = `
       <div class="q-header">
         <div>
@@ -2761,6 +2827,7 @@
               ${qTimer.elapsedSec > 0 ? `<button type="button" class="q-timer-reset" id="q-timer-reset" title="Reset timer">↺</button>` : ""}
             </span>
             <button type="button" class="q-snap-btn" id="q-snap-btn" aria-label="Copy question as image" title="Copy question as image">${snapIconSvg()}</button>
+            <button type="button" class="q-bookmark-btn ${bookmarked ? "bookmarked" : ""}" id="q-bookmark-btn" aria-pressed="${bookmarked ? "true" : "false"}" aria-label="${bookmarked ? "Remove bookmark" : "Bookmark to finish later"}" title="${bookmarked ? "Bookmarked in Study Log (click to remove)" : "Bookmark to finish later"}">${bookmarkIconSvg(bookmarked)}</button>
           </div>
         </div>
         <div class="tag-row">
@@ -2776,6 +2843,20 @@
 
     const qSnapBtn = card.querySelector("#q-snap-btn");
     if (qSnapBtn) qSnapBtn.onclick = () => openSnapshotModal(q, null);
+
+    const qBookmarkBtn = card.querySelector("#q-bookmark-btn");
+    if (qBookmarkBtn) {
+      qBookmarkBtn.onclick = () => {
+        if (isBookmarked(q.id)) removeBookmark(q.id);
+        else setBookmark(q.id, record, isRandom ? null : dayKey);
+        const nowBm = isBookmarked(q.id);
+        qBookmarkBtn.classList.toggle("bookmarked", nowBm);
+        qBookmarkBtn.setAttribute("aria-pressed", nowBm ? "true" : "false");
+        qBookmarkBtn.setAttribute("aria-label", nowBm ? "Remove bookmark" : "Bookmark to finish later");
+        qBookmarkBtn.title = nowBm ? "Bookmarked in Study Log (click to remove)" : "Bookmark to finish later";
+        qBookmarkBtn.innerHTML = bookmarkIconSvg(nowBm);
+      };
+    }
 
     const openDailyBtn = card.querySelector("#open-daily-occurrence");
     if (openDailyBtn && dailyHit) {
@@ -3198,7 +3279,8 @@
           }
           const hasExistingData = Object.keys(state.days || {}).length > 0 ||
             Object.keys(state.notes || {}).length > 0 ||
-            Object.keys(state.practiceSolved || {}).length > 0;
+            Object.keys(state.practiceSolved || {}).length > 0 ||
+            Object.keys(state.bookmarks || {}).length > 0;
           if (hasExistingData && !window.confirm("Replace your current local progress with this backup? Unsaved progress will be overwritten.")) {
             if (statusEl) {
               statusEl.style.color = "var(--muted)";
@@ -3247,7 +3329,8 @@
       !isPlainObj(parsed) ||
       !isPlainObj(parsed.days) ||
       (parsed.notes !== undefined && !isPlainObj(parsed.notes)) ||
-      (parsed.practiceSolved !== undefined && !isPlainObj(parsed.practiceSolved))
+      (parsed.practiceSolved !== undefined && !isPlainObj(parsed.practiceSolved)) ||
+      (parsed.bookmarks !== undefined && !isPlainObj(parsed.bookmarks))
     ) {
       return null;
     }
@@ -3302,11 +3385,26 @@
       const solvedAt = typeof rawDate === "string" && DAY_KEY_RE.test(rawDate) ? rawDate : "";
       practiceSolved[String(k)] = { solvedAt };
     }
-    return { days, notes, practiceSolved };
+    const bookmarks = {};
+    for (const [qId, rawBm] of Object.entries(parsed.bookmarks || {})) {
+      if (!isPlainObj(rawBm)) continue;
+      const savedAt = typeof rawBm.savedAt === "number" && Number.isFinite(rawBm.savedAt) ? rawBm.savedAt : 0;
+      const dayKey = typeof rawBm.dayKey === "string" && DAY_KEY_RE.test(rawBm.dayKey) ? rawBm.dayKey : null;
+      const parts = {};
+      if (!dayKey && isPlainObj(rawBm.parts)) {
+        for (const [pk, pv] of Object.entries(rawBm.parts)) {
+          if (isPlainObj(pv)) {
+            try { parts[String(pk)] = JSON.parse(JSON.stringify(pv)); } catch (_) {}
+          }
+        }
+      }
+      bookmarks[String(qId)] = { savedAt, dayKey, parts };
+    }
+    return { days, notes, practiceSolved, bookmarks };
   }
 
   function mergeSyncState(localRaw, remoteRaw) {
-    const emptyState = () => ({ days: {}, notes: {}, practiceSolved: {} });
+    const emptyState = () => ({ days: {}, notes: {}, practiceSolved: {}, bookmarks: {} });
     const local = sanitizeBackupState(localRaw) || emptyState();
     const remote = sanitizeBackupState(remoteRaw) || emptyState();
 
@@ -3465,7 +3563,42 @@
       }
     }
 
-    return { days, notes, practiceSolved };
+    const bookmarks = {};
+    const allBookmarkIds = new Set([
+      ...Object.keys(local.bookmarks || {}),
+      ...Object.keys(remote.bookmarks || {})
+    ]);
+    for (const qId of allBookmarkIds) {
+      const lBm = local.bookmarks[qId];
+      const rBm = remote.bookmarks[qId];
+      if (!lBm) {
+        bookmarks[qId] = { savedAt: rBm.savedAt || 0, dayKey: rBm.dayKey || null, parts: cloneParts(rBm.parts) };
+        continue;
+      }
+      if (!rBm) {
+        bookmarks[qId] = { savedAt: lBm.savedAt || 0, dayKey: lBm.dayKey || null, parts: cloneParts(lBm.parts) };
+        continue;
+      }
+      const dayKey = lBm.dayKey || rBm.dayKey || null;
+      const mergedParts = {};
+      if (!dayKey) {
+        const pKeys = new Set([...Object.keys(lBm.parts || {}), ...Object.keys(rBm.parts || {})]);
+        for (const pk of pKeys) {
+          const lp = lBm.parts?.[pk];
+          const rp = rBm.parts?.[pk];
+          if (!lp) mergedParts[pk] = cloneParts(rp);
+          else if (!rp) mergedParts[pk] = cloneParts(lp);
+          else mergedParts[pk] = cloneParts(partProgressScore(rp) > partProgressScore(lp) ? rp : lp);
+        }
+      }
+      bookmarks[qId] = {
+        savedAt: Math.max(lBm.savedAt || 0, rBm.savedAt || 0),
+        dayKey,
+        parts: mergedParts
+      };
+    }
+
+    return { days, notes, practiceSolved, bookmarks };
   }
 
   let syncRuntimeStatus = "idle";
@@ -3955,14 +4088,39 @@
       const hasFocus = Array.isArray(focusFlaggedParts) && focusFlaggedParts.length > 0;
       practiceSubMode = "questions";
       randomQuestion = q;
-      randomState = {
-        questionId: q.id,
-        parts: {},
-        focusFlaggedParts: hasFocus ? focusFlaggedParts.slice() : null
-      };
+      randomState = makePracticeState(q.id, focusFlaggedParts);
       if (hasFocus) trackEvent({ type: "event", name: "focus_mode" });
       switchTab("random", true);
     };
+
+    // 0. Collect bookmarked questions to finish later
+    const bookmarkedItems = Object.entries(state.bookmarks || {})
+      .map(([qId, bm]) => {
+        const q = window.H2_QUESTIONS.find(x => x.id === qId);
+        if (!q) return null;
+        const parts = bm.dayKey
+          ? (state.days?.[bm.dayKey]?.[q.category]?.parts || bm.parts || {})
+          : (bm.parts || {});
+        let doneParts = 0;
+        let touchedParts = 0;
+        for (let i = 0; i < q.parts.length; i++) {
+          const p = parts[i];
+          if (!p) continue;
+          if (p.status === "ok" || p.status === "bad") doneParts++;
+          if (p.attempts > 0 || p.revealed || (Array.isArray(p.userInputs) && p.userInputs.some(s => String(s || "").trim() !== ""))) {
+            touchedParts++;
+          }
+        }
+        let progressText = "Not started";
+        if (doneParts > 0) progressText = `${doneParts}/${q.parts.length} parts done`;
+        else if (touchedParts > 0) progressText = "In progress";
+        else if (isPracticeSolved(q.id) || getQuestionHistoryStatus(q.id) === "solved") progressText = "Solved";
+        const dateLabel = bm.savedAt ? new Date(bm.savedAt).toLocaleDateString("en-SG") : "";
+        return { qId, q, bm, progressText, dateLabel };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.bm.savedAt || 0) - (a.bm.savedAt || 0));
+    const isBookmarksOpen = bookmarksPanelOpen !== null ? bookmarksPanelOpen : bookmarkedItems.length > 0;
 
     // 1. Collect flagged questions
     const flaggedItems = Object.keys(state.notes || {})
@@ -4027,6 +4185,38 @@
       ? modeBaseItems
       : modeBaseItems.filter(([_, __, nonEmpty]) => nonEmpty.some(e => e.kind !== "note" && (e.tags || []).includes(mistakeTagFilter)));
 
+    const bookmarksPanelHtml = `
+      <div class="flagged-panel bookmarks-panel">
+        <div class="flagged-panel-head">
+          <button type="button" class="flagged-toggle-btn" id="bookmarks-toggle" aria-expanded="${isBookmarksOpen ? "true" : "false"}">
+            <span class="flagged-chevron">${isBookmarksOpen ? "▾" : "▸"}</span>
+            <span>${bookmarkIconSvg(true)} Bookmarked (${bookmarkedItems.length})</span>
+          </button>
+        </div>
+        ${isBookmarksOpen ? `
+          <div class="flagged-list" id="bookmarks-list">
+            ${bookmarkedItems.length ? bookmarkedItems.map(item => `
+              <div class="flagged-item">
+                <div class="flagged-item-main" data-resume-bm="${item.q.id}">
+                  <div class="flagged-item-topics">${(item.q.topics || []).join(" • ") || "General"}</div>
+                  <div class="flagged-item-title-row">
+                    <strong class="q-source">${item.q.school} • ${item.q.paper} • ${item.q.qNum}</strong>
+                    <span class="bookmark-progress-pill">${escapeHtml(item.progressText)}</span>
+                    ${item.bm.dayKey ? `<span class="bookmark-day-pill">Daily &middot; ${formatShortDate(item.bm.dayKey)}</span>` : ""}
+                  </div>
+                </div>
+                <div class="flagged-item-actions">
+                  ${item.dateLabel ? `<small class="flagged-item-date">${escapeHtml(item.dateLabel)}</small>` : ""}
+                  <button type="button" class="flagged-jump-btn" data-resume-bm="${item.q.id}">Resume →</button>
+                  <button type="button" class="flagged-unflag-btn" data-remove-bm="${item.q.id}" title="Remove bookmark">×</button>
+                </div>
+              </div>
+            `).join("") : `<p class="flagged-empty">No bookmarked questions right now. Click the bookmark icon in any question header to save your progress and finish it later.</p>`}
+          </div>
+        ` : ""}
+      </div>
+    `;
+
     const flaggedPanelHtml = `
       <div class="flagged-panel">
         <div class="flagged-panel-head">
@@ -4087,12 +4277,58 @@
           <div class="q-source">Study Log</div>
           <small style="color:var(--muted);font-family:var(--sans);">${allNoteItems.length} logged question(s)</small>
         </div>
+        ${bookmarksPanelHtml}
         ${flaggedPanelHtml}
         ${modeTabsHtml}
         ${tagFilterHtml}
         <div id="mistakes-list"></div>
       </div>
     `;
+
+    const bmToggleBtn = main.querySelector("#bookmarks-toggle");
+    if (bmToggleBtn) {
+      bmToggleBtn.onclick = () => {
+        bookmarksPanelOpen = !isBookmarksOpen;
+        renderMistakeLogView();
+      };
+    }
+
+    main.querySelectorAll("[data-resume-bm]").forEach(el => {
+      el.onclick = () => {
+        const qId = el.dataset.resumeBm;
+        const q = window.H2_QUESTIONS.find(x => x.id === qId);
+        const bm = state.bookmarks?.[qId];
+        if (!q) return;
+        if (bm?.dayKey) {
+          if (bm.dayKey === getStudyDayKey()) {
+            switchTab(q.category);
+            return;
+          }
+          const dq = getDailyQuestion(bm.dayKey, q.category);
+          const dRec = getDayRecord(bm.dayKey);
+          if (dq && dq.id === q.id && dRec?.[q.category]) {
+            currentTab = q.category;
+            document.body.dataset.theme = q.category;
+            document.querySelectorAll(".tab-btn").forEach(b => {
+              const active = b.dataset.tab === q.category;
+              b.classList.toggle("active", active);
+              b.setAttribute("aria-selected", active ? "true" : "false");
+            });
+            renderQuestionView(dq, dRec[q.category], { dayKey: bm.dayKey });
+            return;
+          }
+        }
+        openQuestionForPractice(q);
+      };
+    });
+
+    main.querySelectorAll("[data-remove-bm]").forEach(btn => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        removeBookmark(btn.dataset.removeBm);
+        renderMistakeLogView();
+      };
+    });
 
     const toggleBtn = main.querySelector("#flagged-toggle");
     if (toggleBtn) {
@@ -5645,6 +5881,7 @@
   }
 
   function pickRandom(cat = null) {
+    if (currentTab === "random" && randomQuestion) syncBookmarkProgress(randomQuestion.id, randomState);
     practiceSubMode = "questions";
     const pool = getFilteredRandomPool(cat);
     if (!pool.length) {
@@ -5655,11 +5892,12 @@
     }
     const candidates = pool.length > 1 && randomQuestion ? pool.filter(q => q.id !== randomQuestion.id) : pool;
     randomQuestion = candidates[Math.floor(Math.random() * candidates.length)];
-    randomState = { questionId: randomQuestion.id, parts: {} };
+    randomState = makePracticeState(randomQuestion.id);
     renderCurrent();
   }
 
   function switchTab(tab, keepRandom = false) {
+    if (currentTab === "random" && randomQuestion) syncBookmarkProgress(randomQuestion.id, randomState);
     closeSnapshotModal();
     const prevTab = currentTab;
     currentTab = tab;
@@ -5927,7 +6165,7 @@
     if (linkedQ) {
       practiceSubMode = "questions";
       randomQuestion = linkedQ;
-      randomState = { questionId: linkedQ.id, parts: {} };
+      randomState = makePracticeState(linkedQ.id);
       switchTab("random", true);
     } else {
       const hasLabHash = applyHashLabRoute();
@@ -5940,6 +6178,9 @@
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden" && currentTab === "random" && randomQuestion) {
+          syncBookmarkProgress(randomQuestion.id, randomState);
+        }
         const meta = loadSyncMeta();
         if (!meta?.token) return;
         if (document.visibilityState === "hidden") {
@@ -5957,6 +6198,7 @@
       else syncPull();
     });
     window.addEventListener("pagehide", () => {
+      if (currentTab === "random" && randomQuestion) syncBookmarkProgress(randomQuestion.id, randomState);
       const meta = loadSyncMeta();
       if (meta?.token && meta.dirty) syncPush({ keepalive: true });
     });
