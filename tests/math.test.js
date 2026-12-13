@@ -985,3 +985,98 @@ test("gc.js squareWindow preserves 1:1 aspect ratio without clipping", () => {
   assert.deepEqual(squareWindow(orig, 0, 245), orig);
   assert.deepEqual(squareWindow(orig, 700, 0), orig);
 });
+
+test("gc.js sampleCurveSegments handles asymptotes, domain boundaries, discontinuities, and oscillations", () => {
+  const { sampleCurveSegments, evalNumExpr } = H2GC.math;
+  const safeEval = (expr) => (x) => {
+    try { return evalNumExpr(expr, { x }, false); } catch (_) { return NaN; }
+  };
+  const W = 655, H = 245;
+  const maxStepDy = (segs) => {
+    let maxDy = 0;
+    for (const seg of segs) {
+      for (let i = 1; i < seg.length; i++) maxDy = Math.max(maxDy, Math.abs(seg[i][1] - seg[i - 1][1]));
+    }
+    return maxDy;
+  };
+
+  // 1. Sub-sample pan sweeps on 2 - x/sqrt(2x - 1) near vertical asymptote x = 0.5
+  const asymFn = safeEval("2-(x)/(sqrt(2x-1))");
+  const dx1 = (17.545 - (-7.4391)) / Math.floor(W * 1.5);
+  for (let k = 0; k < 20; k++) {
+    const shift = (k / 20) * dx1;
+    const segs = sampleCurveSegments(asymFn, {
+      xmin: -7.4391 + shift,
+      xmax: 17.545 + shift,
+      ymin: -7.5027,
+      ymax: 1.8419
+    }, W, H);
+    assert.equal(segs.length, 1, `Expected 1 segment at shift ${k}`);
+    const ys = segs[0].map(p => p[1]);
+    assert.ok(Math.max(...ys) >= H, `Expected asymptote tail to reach bottom edge at shift ${k}`);
+  }
+
+  // When Ymax < 0 (entirely below turning point), asymptote branch spans bottom to top cleanly
+  const dx2 = (11.305 - (-1.1984)) / Math.floor(W * 1.5);
+  for (let k = 0; k < 20; k++) {
+    const shift = (k / 20) * dx2;
+    const segs = sampleCurveSegments(asymFn, {
+      xmin: -1.1984 + shift,
+      xmax: 11.305 + shift,
+      ymin: -5.1685,
+      ymax: -0.49245
+    }, W, H);
+    assert.ok(segs.length >= 1, `Expected segment(s) below turning point at shift ${k}`);
+    const ys = segs.flat().map(p => p[1]);
+    assert.ok(Math.max(...ys) >= H, `Expected bottom exit at shift ${k}`);
+    assert.ok(Math.min(...ys) <= 0, `Expected top exit at shift ${k}`);
+  }
+
+  // 2. ln(x) low viewport spans bottom to top
+  const lnSegs = sampleCurveSegments(safeEval("ln(x)"), { xmin: -2, xmax: 5, ymin: -10, ymax: -2 }, W, H);
+  assert.equal(lnSegs.length, 1);
+  const lnYs = lnSegs[0].map(p => p[1]);
+  assert.ok(Math.max(...lnYs) >= H && Math.min(...lnYs) <= 0, "Expected ln(x) to span bottom to top");
+
+  // 3. Finite domain boundaries
+  const semi = sampleCurveSegments(safeEval("sqrt(1-x^2)"), { xmin: -2, xmax: 2, ymin: -2, ymax: 2 }, W, H);
+  assert.equal(semi.length, 1);
+  approx(semi[0][0][0], (1 / 4) * W, 1e-3, "semicircle left x");
+  approx(semi[0][0][1], H / 2, 1e-2, "semicircle left y");
+  approx(semi[0][semi[0].length - 1][0], (3 / 4) * W, 1e-3, "semicircle right x");
+  approx(semi[0][semi[0].length - 1][1], H / 2, 1e-2, "semicircle right y");
+
+  const rad = sampleCurveSegments(safeEval("3x*sqrt(1-2x)"), { xmin: -0.1, xmax: 0.85, ymin: -1, ymax: 1 }, W, H);
+  assert.equal(rad.length, 1);
+  approx(rad[0][rad[0].length - 1][0], ((0.5 - (-0.1)) / 0.95) * W, 1e-3, "3x*sqrt(1-2x) right endpoint x");
+  approx(rad[0][rad[0].length - 1][1], H / 2, 1e-2, "3x*sqrt(1-2x) right endpoint y");
+
+  // 4. Two-sided asymptotes: separate branches with no false vertical connector
+  const invHit = sampleCurveSegments(safeEval("1/x"), { xmin: -4, xmax: 4, ymin: -4, ymax: 4 }, W, H);
+  assert.equal(invHit.length, 2);
+  assert.ok(maxStepDy(invHit) <= 20, `1/x hit 0 maxStepDy=${maxStepDy(invHit)}`);
+
+  const invStraddle = sampleCurveSegments(safeEval("1/x"), { xmin: -4.01, xmax: 3.99, ymin: -4, ymax: 4 }, W, H);
+  assert.equal(invStraddle.length, 2);
+  assert.ok(maxStepDy(invStraddle) <= 20, `1/x straddle 0 maxStepDy=${maxStepDy(invStraddle)}`);
+
+  const invSq = sampleCurveSegments(safeEval("1/(x^2)"), { xmin: -4.01, xmax: 3.99, ymin: -4, ymax: 4 }, W, H);
+  assert.equal(invSq.length, 2);
+  assert.ok(maxStepDy(invSq) <= 20, `1/x^2 maxStepDy=${maxStepDy(invSq)}`);
+
+  const tanSegs = sampleCurveSegments(safeEval("tan(x)"), { xmin: -5, xmax: 5, ymin: -5, ymax: 5 }, W, H);
+  assert.ok(tanSegs.length >= 4, `Expected >= 4 tan(x) branches, got ${tanSegs.length}`);
+  assert.ok(maxStepDy(tanSegs) <= 20, `tan(x) maxStepDy=${maxStepDy(tanSegs)}`);
+
+  // 5. Jump discontinuity x / |x|
+  const sgnSegs = sampleCurveSegments(safeEval("x/abs(x)"), { xmin: -4.01, xmax: 3.99, ymin: -4, ymax: 4 }, W, H);
+  assert.equal(sgnSegs.length, 2);
+  assert.ok(maxStepDy(sgnSegs) <= 20, `x/|x| maxStepDy=${maxStepDy(sgnSegs)}`);
+
+  // 6. High-frequency oscillation stays bounded by eval budget
+  let oscCalls = 0;
+  const oscFn = (x) => { oscCalls++; return Math.sin(1000 * x); };
+  const oscSegs = sampleCurveSegments(oscFn, { xmin: -4, xmax: 4, ymin: -4, ymax: 4 }, W, H);
+  assert.ok(oscSegs.length >= 1, "Expected segments for high-frequency oscillation");
+  assert.ok(oscCalls <= 4500, `Expected bounded eval calls <= 4500, got ${oscCalls}`);
+});

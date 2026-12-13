@@ -683,6 +683,119 @@
     return { xmin: cx - hx, xmax: cx + hx, ymin: cy - hy, ymax: cy + hy };
   }
 
+  function sampleCurveSegments(fn, win, W, H) {
+    if (!win || !(W > 0 && H > 0)) return [];
+    const spanX = win.xmax - win.xmin;
+    const spanY = win.ymax - win.ymin;
+    if (!(spanX > 0 && spanY > 0)) return [];
+
+    const toSx = (x) => ((x - win.xmin) / spanX) * W;
+    const toSy = (y) => H - ((y - win.ymin) / spanY) * H;
+    const pad = Math.max(16, H * 0.1);
+    const syMin = -pad;
+    const syMax = H + pad;
+    const stepTol = Math.max(8, H * 0.06);
+    const MAX_SEG_DEPTH = 16;
+    const MAX_BD_DEPTH = 32;
+
+    const segments = [];
+    let current = null;
+    let totalBudget = 3000;
+    let intervalBudget = 0;
+
+    const pushPoint = (sx, sy) => {
+      if (!current) {
+        current = [[sx, sy]];
+        segments.push(current);
+      } else {
+        const last = current[current.length - 1];
+        if (last[0] !== sx || last[1] !== sy) current.push([sx, sy]);
+      }
+    };
+    const breakPath = () => { current = null; };
+    const emitSeg = (x0, sy0, x1, sy1) => {
+      const sx0 = toSx(x0), sx1 = toSx(x1);
+      if (!current) {
+        pushPoint(sx0, sy0);
+      } else {
+        const last = current[current.length - 1];
+        if (Math.abs(last[0] - sx0) > 1e-6 || Math.abs(last[1] - sy0) > 1e-6) {
+          breakPath();
+          pushPoint(sx0, sy0);
+        }
+      }
+      pushPoint(sx1, sy1);
+    };
+
+    const refine = (x0, y0, sy0, x1, y1, sy1, segDepth, bdDepth) => {
+      const f0 = Number.isFinite(y0);
+      const f1 = Number.isFinite(y1);
+      if (!f0 && !f1) {
+        breakPath();
+        return;
+      }
+      if (f0 !== f1) {
+        const xm = 0.5 * (x0 + x1);
+        if (bdDepth >= MAX_BD_DEPTH || intervalBudget <= 0 || totalBudget <= 0 || xm === x0 || xm === x1) {
+          breakPath();
+          return;
+        }
+        intervalBudget--;
+        totalBudget--;
+        const ym = fn(xm);
+        const ymFin = Number.isFinite(ym);
+        const sym = ymFin ? toSy(ym) : NaN;
+        refine(x0, y0, sy0, xm, ym, sym, f0 && ymFin ? 0 : segDepth, f0 !== ymFin ? bdDepth + 1 : bdDepth);
+        refine(xm, ym, sym, x1, y1, sy1, ymFin && f1 ? 0 : segDepth, ymFin !== f1 ? bdDepth + 1 : bdDepth);
+        return;
+      }
+      if ((sy0 < syMin && sy1 < syMin) || (sy0 > syMax && sy1 > syMax)) {
+        breakPath();
+        return;
+      }
+      const dy = Math.abs(sy1 - sy0);
+      if (dy <= stepTol) {
+        emitSeg(x0, sy0, x1, sy1);
+        return;
+      }
+      if (intervalBudget <= 0 || totalBudget <= 0) {
+        if (sy0 >= syMin && sy0 <= syMax && sy1 >= syMin && sy1 <= syMax && dy <= H * 0.8) {
+          emitSeg(x0, sy0, x1, sy1);
+        } else {
+          breakPath();
+        }
+        return;
+      }
+      const xm = 0.5 * (x0 + x1);
+      if (segDepth >= MAX_SEG_DEPTH || xm === x0 || xm === x1) {
+        breakPath();
+        return;
+      }
+      intervalBudget--;
+      totalBudget--;
+      const ym = fn(xm);
+      const sym = Number.isFinite(ym) ? toSy(ym) : NaN;
+      refine(x0, y0, sy0, xm, ym, sym, segDepth + 1, 0);
+      refine(xm, ym, sym, x1, y1, sy1, segDepth + 1, 0);
+    };
+
+    const samples = Math.max(240, Math.floor(W * 1.5));
+    let px = win.xmin;
+    let py = fn(px);
+    let psy = Number.isFinite(py) ? toSy(py) : NaN;
+    for (let i = 1; i <= samples; i++) {
+      const x = win.xmin + (i / samples) * spanX;
+      const y = fn(x);
+      const sy = Number.isFinite(y) ? toSy(y) : NaN;
+      intervalBudget = 128;
+      refine(px, py, psy, x, y, sy, 0, 0);
+      px = x;
+      py = y;
+      psy = sy;
+    }
+    return segments.filter(s => s.length >= 2);
+  }
+
   // ---------- 2. UI BUILDER ----------
   let redrawGraphFn = null;
   let isGraphTabActiveFn = () => false;
@@ -1549,55 +1662,13 @@
       const plotCurve = (expr, color) => {
         if (!expr.trim()) return;
         const evalY = (x) => { try { return evalNumExpr(expr, { x }, degMode); } catch (_) { return NaN; } };
+        const segments = sampleCurveSegments(evalY, win, W, H);
         gCtx.strokeStyle = color;
         gCtx.lineWidth = 2;
         gCtx.beginPath();
-        let started = false;
-        let prevX = null;
-        let prevMathY = NaN;
-        let prevSy = null;
-        const samples = Math.max(240, Math.floor(W * 1.5));
-        for (let i = 0; i <= samples; i++) {
-          const sx = (i / samples) * W;
-          const x = win.xmin + (i / samples) * (win.xmax - win.xmin);
-          const y = evalY(x);
-          const sy = toSy(y);
-          if (!Number.isFinite(y)) {
-            if (i > 0 && Number.isFinite(prevMathY) && started) {
-              const bd = findDomainBoundary(evalY, prevX, x);
-              if (bd && Number.isFinite(bd.y)) {
-                const bdSy = toSy(bd.y);
-                if (bdSy >= -H * 2 && bdSy <= H * 3) gCtx.lineTo(toSx(bd.x), bdSy);
-              }
-            }
-            started = false;
-          } else {
-            const jump = prevSy !== null && Number.isFinite(prevMathY) && Math.abs(sy - prevSy) > H * 0.8;
-            if (sy < -H * 2 || sy > H * 3 || jump) {
-              started = false;
-            } else if (!started) {
-              if (i > 0 && !Number.isFinite(prevMathY)) {
-                const bd = findDomainBoundary(evalY, x, prevX);
-                if (bd && Number.isFinite(bd.y)) {
-                  const bdSy = toSy(bd.y);
-                  if (bdSy >= -H * 2 && bdSy <= H * 3) {
-                    gCtx.moveTo(toSx(bd.x), bdSy);
-                    gCtx.lineTo(sx, sy);
-                    started = true;
-                  }
-                }
-              }
-              if (!started) {
-                gCtx.moveTo(sx, sy);
-                started = true;
-              }
-            } else {
-              gCtx.lineTo(sx, sy);
-            }
-          }
-          prevX = x;
-          prevMathY = y;
-          prevSy = sy;
+        for (const seg of segments) {
+          gCtx.moveTo(seg[0][0], seg[0][1]);
+          for (let i = 1; i < seg.length; i++) gCtx.lineTo(seg[i][0], seg[i][1]);
         }
         gCtx.stroke();
       };
@@ -1789,7 +1860,8 @@
       nDeriv,
       findDomainBoundary,
       findBracketedRoots,
-      squareWindow
+      squareWindow,
+      sampleCurveSegments
     }
   };
 })();
