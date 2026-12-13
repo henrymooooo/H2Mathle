@@ -1080,3 +1080,37 @@ test("gc.js sampleCurveSegments handles asymptotes, domain boundaries, discontin
   assert.ok(oscSegs.length >= 1, "Expected segments for high-frequency oscillation");
   assert.ok(oscCalls <= 4500, `Expected bounded eval calls <= 4500, got ${oscCalls}`);
 });
+
+test("gc.js findIntersections snaps domain-boundary endpoints without hiding small non-zero hits", () => {
+  const { findIntersections, evalNumExpr } = H2GC.math;
+  const safeEval = (expr) => (x) => {
+    try { return evalNumExpr(expr, { x }, false); } catch (_) { return NaN; }
+  };
+
+  // 1. Unit circle halves on exact screenshot window -> exact (-1, 0) and (1, 0)
+  const circleHits = findIntersections(safeEval("sqrt(1-x^2)"), safeEval("-sqrt(1-x^2)"), -2.6071, 3.86);
+  assert.equal(circleHits.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(circleHits)), [{ x: -1, y: 0 }, { x: 1, y: 0 }]);
+
+  // 2. Asymmetric irrational boundary roots at +-sqrt(2) -> exact y = 0
+  const asymHits = findIntersections(safeEval("2*sqrt(2-x^2)"), safeEval("-sqrt(2-x^2)"), -3, 3);
+  assert.equal(asymHits.length, 2);
+  approx(asymHits[0].x, -Math.SQRT2, 1e-12, "asymmetric left x");
+  assert.equal(asymHits[0].y, 0);
+  approx(asymHits[1].x, Math.SQRT2, 1e-12, "asymmetric right x");
+  assert.equal(asymHits[1].y, 0);
+
+  // 3. Irrational boundary intersection with y = 0 -> exact y = 0
+  const axisHits = findIntersections(safeEval("sqrt(2-x^2)"), () => 0, -3, 3);
+  assert.equal(axisHits.length, 2);
+  approx(axisHits[0].x, -Math.SQRT2, 1e-12, "axis left x");
+  assert.equal(axisHits[0].y, 0);
+  approx(axisHits[1].x, Math.SQRT2, 1e-12, "axis right x");
+  assert.equal(axisHits[1].y, 0);
+
+  // 4. Genuine small non-zero intersection y = 1e-6 is preserved
+  const tinyHits = findIntersections(safeEval("1e-6 * x"), safeEval("1e-6"), 0, 2);
+  assert.equal(tinyHits.length, 1);
+  assert.equal(tinyHits[0].x, 1);
+  approx(tinyHits[0].y, 1e-6, 1e-15, "tiny non-zero y preserved");
+});

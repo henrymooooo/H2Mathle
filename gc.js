@@ -589,8 +589,7 @@
   function findDomainBoundary(fn, validX, invalidX) {
     let validY = fn(validX);
     if (!Number.isFinite(validY)) return null;
-    for (let i = 0; i < 54; i++) {
-      if (Math.abs(validX - invalidX) <= 1e-14 * Math.max(1, Math.abs(validX), Math.abs(invalidX))) break;
+    for (let i = 0; i < 64; i++) {
       const m = 0.5 * (validX + invalidX);
       if (m === validX || m === invalidX) break;
       const fm = fn(m);
@@ -623,9 +622,14 @@
     const dedupTol = Math.max(1e-9, (xmax - xmin) * 1e-5);
     const pushRoot = (r) => {
       if (!Number.isFinite(r)) return;
-      if (Math.abs(r) < 1e-12) {
-        const f0 = fn(0);
-        if (Number.isFinite(f0) && Math.abs(f0) <= Math.max(1e-9, Math.abs(fn(r)) * 2)) r = 0;
+      if (Math.abs(r) < 1e9) {
+        const snapRaw = Math.round(r * 1e6) / 1e6;
+        const snap = snapRaw === 0 ? 0 : snapRaw;
+        if (Math.abs(r - snap) <= 1e-11 * Math.max(1, Math.abs(r))) {
+          const fs = fn(snap);
+          const fr = fn(r);
+          if (Number.isFinite(fs) && (!Number.isFinite(fr) || Math.abs(fs) <= Math.abs(fr))) r = snap;
+        }
       }
       if (!roots.length || Math.abs(r - roots[roots.length - 1]) > dedupTol) roots.push(r);
     };
@@ -663,6 +667,24 @@
     }
     if (Number.isFinite(py) && Math.abs(py) < 1e-11) pushRoot(px);
     return roots;
+  }
+
+  function findIntersections(f1, f2, xmin, xmax) {
+    const xs = findBracketedRoots((x) => f1(x) - f2(x), xmin, xmax);
+    const hits = [];
+    for (const x of xs) {
+      const y1 = f1(x);
+      const y2 = f2(x);
+      let y = Number.isFinite(y1) && Number.isFinite(y2)
+        ? 0.5 * (y1 + y2)
+        : (Number.isFinite(y1) ? y1 : y2);
+      if (!Number.isFinite(y)) continue;
+      if (Number.isFinite(y1) && Number.isFinite(y2) && Math.abs(y) <= Math.max(1e-12, Math.abs(y1 - y2))) {
+        y = 0;
+      }
+      hits.push({ x, y });
+    }
+    return hits;
   }
 
   function squareWindow(w, width, height, preserveY = false) {
@@ -1776,14 +1798,12 @@
         const e1 = q("#gc-gr-y1").value;
         const e2 = q("#gc-gr-y2").value;
         if (!e1.trim() || !e2.trim()) throw new Error("Enter Y1(x) and Y2(x) to find intersections");
-        const xs = findBracketedRoots((x) => {
-          try { return evalNumExpr(e1, { x }, degMode) - evalNumExpr(e2, { x }, degMode); } catch (_) { return NaN; }
-        }, w.xmin, w.xmax);
-        if (!xs.length) showOut(findingsEl, kv("Intersections", "None found in current window"));
-        else showOut(findingsEl, xs.map((x, i) => {
-          const y = evalNumExpr(e1, { x }, degMode);
-          return kv(`Hit ${i + 1}`, `(${fmtFixed(x, 4)}, ${fmtFixed(y, 4)})`, true);
-        }).join(""));
+        const safeEval = (expr) => (x) => {
+          try { return evalNumExpr(expr, { x }, degMode); } catch (_) { return NaN; }
+        };
+        const hits = findIntersections(safeEval(e1), safeEval(e2), w.xmin, w.xmax);
+        if (!hits.length) showOut(findingsEl, kv("Intersections", "None found in current window"));
+        else showOut(findingsEl, hits.map((h, i) => kv(`Hit ${i + 1}`, `(${fmtFixed(h.x, 4)}, ${fmtFixed(h.y, 4)})`, true)).join(""));
       } catch (err) { showErr(findingsEl, err.message); }
     };
 
@@ -1860,6 +1880,7 @@
       nDeriv,
       findDomainBoundary,
       findBracketedRoots,
+      findIntersections,
       squareWindow,
       sampleCurveSegments
     }
