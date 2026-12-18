@@ -9,6 +9,7 @@ const VALID_EVENTS = new Set([
   "practice_mark_solved",
   "practice_unmark",
   "part_flag",
+  "question_bookmark",
   "focus_mode",
   "backup_export",
   "backup_import",
@@ -274,7 +275,10 @@ async function handleIngest(request, env) {
   const studyDay = getStudyDay(nowMs);
   const nowSec = Math.floor(nowMs / 1000);
   const ip = request.headers.get("CF-Connecting-IP") || "";
-  const anonHash = await makeAnonHash(env.HASH_SECRET, studyDay, ip, ua);
+  const visitor = typeof payload.visitorId === "string" &&
+    /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(payload.visitorId)
+    ? payload.visitorId : null;
+  const anonHash = await makeAnonHash(env.HASH_SECRET, studyDay, visitor || ip, visitor ? "browser" : ua);
   const country = request.cf && typeof request.cf.country === "string" ? request.cf.country.slice(0, 8) : "";
   const device = /mobile|android|iphone|ipad|ipod/i.test(ua) ? "mobile" : "desktop";
 
@@ -477,7 +481,8 @@ async function handleOwnerSync(request, env, method) {
   const canonicalState = {
     days: body.state.days,
     notes: body.state.notes || {},
-    practiceSolved: body.state.practiceSolved || {}
+    practiceSolved: body.state.practiceSolved || {},
+    bookmarks: body.state.bookmarks || {}
   };
   const serialized = JSON.stringify(canonicalState);
   const nowMs = Date.now();

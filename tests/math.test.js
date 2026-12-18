@@ -1183,3 +1183,165 @@ test("sanitizeBackupState and mergeSyncState preserve and merge bookmarks", () =
   assert.equal(merged.bookmarks.Q_SHARED.parts[1].status, "ok");
   assert.equal(merged.bookmarks.Q_SHARED.parts[2].status, "bad");
 });
+
+// Exercise the real private handlers in a fresh browser sandbox without shipping test hooks.
+function browserSession(storage) {
+  const tab = createSandbox();
+  if (storage) tab.localStorage = storage;
+  const handlers = {};
+  tab.addEventListener = (type, fn) => { handlers[type] = fn; };
+  tab.location = { protocol: "https:", hostname: "www.h2mathle.com" };
+  tab.H2_QUESTIONS = H2_QUESTIONS;
+  tab.H2_BANK_FILES = H2_BANK_FILES;
+  tab.registerQuestions = () => {};
+  const source = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
+  vm.runInContext(source.replace("  window.H2Grader = {", `
+    window.session = {
+      saveState, loadBankScripts, getDailyQuestion, syncPush, hasMeaningfulLocalState,
+      get state() { return state; },
+      rollover(render) {
+        displayedDay = "2000-01-01";
+        syncBanksReady = true;
+        renderCurrent = render;
+        refreshStudyDay();
+        refreshStudyDay();
+      }
+    };
+    window.H2Grader = {`), tab);
+  tab.handlers = handlers;
+  return tab;
+}
+
+test("failed bank download stops startup and an unavailable paper keeps its saved attempt", async () => {
+  const tab = browserSession();
+  tab.document.body.appendChild = script => script.onerror();
+  await assert.rejects(tab.session.loadBankScripts(), /banks/);
+  const day = "2026-12-17";
+  const rec = { questionId: "missing-paper", parts: { 0: { status: "ok" } } };
+  tab.session.state.days[day] = { pure: rec };
+  assert.equal(tab.session.getDailyQuestion(day, "pure"), null);
+  assert.equal(tab.session.state.days[day].pure, rec);
+});
+
+test("exact answers reject wrapped approximations and accept equivalent exact forms", () => {
+  const part = { mode: "number", answer: "ln(2)/4", exactRequired: true };
+  for (const raw of ["(0.173286795)", "0.173286795+0", "((0.17328679513998632))"]) {
+    assert.equal(H2Grader.gradeSingleInput(part, raw).ok, false, raw);
+  }
+  assert.equal(H2Grader.gradeSingleInput(part, "ln(4)/8").ok, true);
+  assert.equal(H2Grader.gradeSingleInput({ ...part, answer: "1/2" }, "(0.5)").ok, true);
+});
+
+test("failed restore keeps the active state and offers a backup", () => {
+  const tab = browserSession();
+  const original = tab.session.state;
+  const banner = { hidden: true, querySelector: () => banner };
+  tab.document.getElementById = id => id === "storage-warning" ? banner : null;
+  tab.localStorage.setItem = () => { throw new Error("quota"); };
+  assert.equal(tab.session.saveState(true, { days: {} }), false);
+  assert.equal(tab.session.state, original);
+  assert.equal(banner.hidden, false);
+  assert.equal(typeof banner.onclick, "function");
+});
+
+test("other tabs pick up progress and cannot save stale copies", () => {
+  const first = browserSession();
+  const second = browserSession(first.localStorage);
+  const stale = browserSession(first.localStorage);
+  first.session.state.practiceSolved.Q1 = { solvedAt: "2026-12-10" };
+  first.session.saveState();
+  const key = "h2_daily_math_v1";
+  second.handlers.storage({ key, newValue: first.localStorage.getItem(key) });
+  second.session.state.practiceSolved.Q2 = { solvedAt: "2026-12-11" };
+  assert.equal(second.session.saveState(), true);
+  assert.equal(stale.session.saveState(), false);
+  assert.deepEqual(Object.keys(JSON.parse(first.localStorage.getItem(key)).practiceSolved), ["Q1", "Q2"]);
+});
+
+test("a bookmark alone counts as progress and edits during upload trigger a second upload", async () => {
+  const tab = browserSession();
+  tab.session.state.bookmarks.Q1 = { savedAt: 123, parts: {} };
+  assert.equal(tab.session.hasMeaningfulLocalState(tab.session.state), true);
+  tab.localStorage.setItem("h2_owner_sync_v1", JSON.stringify({ token: "test", dirty: true }));
+  const requests = [];
+  tab.fetch = async (_, { body }) => {
+    requests.push(JSON.parse(body));
+    if (requests.length === 1) {
+      tab.session.state.bookmarks.Q2 = { savedAt: 456, parts: {} };
+      tab.session.saveState();
+    }
+    return { ok: true, json: async () => ({ version: requests.length }) };
+  };
+  await tab.session.syncPush();
+  assert.deepEqual(requests.map(r => r.baseVersion), [0, 1]);
+  assert.ok(requests[1].state.bookmarks.Q2);
+  assert.equal(tab.H2Sync.status().dirty, false);
+});
+
+test("an open daily tab renders once when the study day changes", () => {
+  const tab = browserSession();
+  tab.document.getElementById = () => ({});
+  let renders = 0;
+  tab.session.rollover(() => { renders++; });
+  assert.equal(renders, 1);
+});
+
+test("offline merges respect note deletions, unflags and later edits in either order", () => {
+  const changed = { days: {}, notes: { Q: {
+    deletedEntries: { e: 2000 }, flagEdits: { a: 2000 }, entries: [], flaggedParts: []
+  } } };
+  const other = { days: {}, notes: { Q: {
+    entries: [{ id: "e", text: "draft", updatedAt: new Date(1000).toISOString() }],
+    flaggedParts: ["a", "b"]
+  } } };
+  for (const pair of [[changed, other], [other, changed]]) {
+    const note = H2Grader.mergeSyncState(...pair).notes.Q;
+    assert.equal(note.entries.some(e => e.text === "draft"), false);
+    assert.equal(note.flaggedParts.join(), "b");
+  }
+  other.notes.Q.entries[0].updatedAt = new Date(3000).toISOString();
+  other.notes.Q.flagEdits = { a: 3000 };
+  const newer = H2Grader.mergeSyncState(changed, other).notes.Q;
+  assert.equal(newer.entries[0].text, "draft");
+  assert.ok(newer.flaggedParts.includes("a"));
+});
+
+test("service worker removes only outdated H2 Mathle caches", async () => {
+  const handlers = {};
+  const deleted = [];
+  const sw = {
+    importScripts() {},
+    self: { addEventListener(type, fn) { handlers[type] = fn; }, clients: { claim() {} } },
+    caches: {
+      keys: async () => ["another-app", "h2-daily-math-v1", sw.current],
+      delete: async name => deleted.push(name)
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, "sw.js"), "utf8") + "\nthis.current = CACHE_NAME;", sw);
+  let done;
+  handlers.activate({ waitUntil(promise) { done = promise; } });
+  await done;
+  assert.deepEqual(deleted, ["h2-daily-math-v1"]);
+});
+
+test("a change during a cloud download survives and is sent with the merged state", async () => {
+  const tab = browserSession();
+  tab.document.getElementById = id => ["today-progress", "streak-count"].includes(id) ? {} : null;
+  tab.localStorage.setItem("h2_owner_sync_v1", JSON.stringify({ token: "test", version: 1 }));
+  let upload;
+  tab.fetch = async (_, request) => {
+    if (request.method === "GET") {
+      tab.session.state.bookmarks.local = { savedAt: 123, parts: {} };
+      tab.session.saveState();
+      return { ok: true, json: async () => ({
+        version: 2, state: { days: {}, bookmarks: { remote: { savedAt: 456, parts: {} } } }
+      }) };
+    }
+    upload = JSON.parse(request.body);
+    return { ok: true, json: async () => ({ version: 3 }) };
+  };
+  await tab.H2Sync.syncNow();
+  assert.equal(upload.baseVersion, 2);
+  assert.deepEqual(Object.keys(upload.state.bookmarks).sort(), ["local", "remote"]);
+  assert.equal(tab.H2Sync.status().dirty, false);
+});

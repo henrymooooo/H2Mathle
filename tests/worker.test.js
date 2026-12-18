@@ -325,6 +325,7 @@ test("worker /v1/sync auth, cors, optimistic versioning, validation, and auto-ta
   assert.equal(tooBigPut.status, 413);
 
   const stateV1 = {
+    bookmarks: { Q1: { savedAt: 123, parts: { 0: { status: 'ok' } } } },
     days: { "2026-12-10": { pure: { questionId: "RI-2026-P1-Q1", parts: { 0: { status: "ok", attempts: 1 } } } } },
     notes: {},
     practiceSolved: { "HCI-2025-P1-Q2": { solvedAt: "2026-12-10" } }
@@ -398,4 +399,24 @@ test("worker /v1/sync auth, cors, optimistic versioning, validation, and auto-ta
   assert.equal(putV2.status, 200);
   const putV2Json = await putV2.json();
   assert.equal(putV2Json.version, 2);
+});
+
+test("daily visitor IDs distinguish browsers sharing an IP and user agent", async () => {
+  const { default: worker } = await import("../worker/worker.js");
+  const hashes = [];
+  const env = makeEnv({ DB: createMockDb(stmts => {
+    hashes.push(stmts[0].args[1]);
+    return [];
+  }) });
+  const id = nodeCrypto.randomUUID();
+  for (const visitorId of [id, id, nodeCrypto.randomUUID()]) {
+    const res = await worker.fetch(new Request("https://api.h2mathle.com/v1/e", {
+      method: "POST",
+      headers: { Origin: "https://h2mathle.com", "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "192.0.2.1" },
+      body: JSON.stringify({ type: "visit", visitorId })
+    }), env);
+    assert.equal(res.status, 204);
+  }
+  assert.equal(hashes[0], hashes[1]);
+  assert.notEqual(hashes[0], hashes[2]);
 });
