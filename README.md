@@ -1,6 +1,6 @@
 # H2 Mathle
 
-An offline-first daily practice web app for Singapore A-Level H2 Mathematics (9758) prelim questions. It runs as plain HTML, CSS, and JavaScript with no build step, keeps your progress in local browser storage, and uses an optional Cloudflare Worker on the live site for anonymous daily visit and completion counts.
+An offline-first daily practice web app for Singapore A-Level H2 Mathematics (9758) prelim questions. It runs as plain HTML, CSS, and JavaScript with no build step, keeps your progress in local browser storage, and uses an optional Cloudflare Worker on the live site for usage statistics and daily solver ranks.
 
 Live app: https://www.h2mathle.com
 
@@ -65,7 +65,11 @@ Open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (suc
 
 ## Notes
 
-All daily progress, Practice solved markers, study log entries, and flagged parts stay in your browser's `localStorage`. The hosted site sends anonymous daily visit and question completion counts to `api.h2mathle.com`, with no cookies, accounts, or IP addresses stored.
+The browser keeps progress, notes, flags and bookmarks in `localStorage`. Export a backup from Calendar before clearing site data. Only the site owner can opt into private progress sync.
+
+The hosted site sends usage data to `api.h2mathle.com`. A random browser ID resets at 6 AM Singapore time. The Worker hashes it for the study day, falling back to the IP address and browser information for older clients or when browser storage is unavailable. The analytics database stores the hash, visit times, referring site, country, device type, question IDs, modes, results, part counts, checks, reveals, elapsed time and solver ranks. It also counts tab visits, tool use and study actions. It stores no raw IP addresses, answer text or notes. Analytics records have no automatic expiry.
+
+FormSubmit receives feedback messages, optional reply addresses, page URLs, tabs and question IDs.
 
 ## License
 

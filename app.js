@@ -16,10 +16,28 @@
     );
   }
 
+  function analyticsBody(payload) {
+    const day = getStudyDayKey();
+    let visitorId;
+    try {
+      const key = "h2_daily_visitor";
+      const saved = localStorage.getItem(key);
+      if (saved?.startsWith(day + ":")) visitorId = saved.slice(11);
+      else {
+        visitorId = crypto.randomUUID();
+        localStorage.setItem(key, day + ":" + visitorId);
+      }
+    } catch (_) {
+      // Older clients and browsers blocking storage use the Worker's daily fallback.
+      visitorId = undefined;
+    }
+    return JSON.stringify({ ...payload, visitorId });
+  }
+
   function trackEvent(payload) {
     try {
       if (isLocalAnalyticsHost()) return;
-      const body = JSON.stringify(payload);
+      const body = analyticsBody(payload);
       if (navigator.sendBeacon) {
         const sent = navigator.sendBeacon(
           ANALYTICS_ENDPOINT,
@@ -45,7 +63,7 @@
         mode: "cors",
         keepalive: true,
         headers: { "Content-Type": "text/plain" },
-        body: JSON.stringify(payload)
+        body: analyticsBody(payload)
       });
       if (res.ok && res.status === 200) {
         return await res.json();
@@ -399,11 +417,27 @@
   }
 
   // -------------------- 2. STORAGE --------------------
+  let savedSnapshot = null;
+  let unsaved = false;
+  let revision = 0;
+  let pendingAnswer = false;
+
+  function storageWarning(message) {
+    const banner = document.getElementById("storage-warning");
+    if (!banner) return;
+    banner.hidden = !message;
+    if (message) {
+      banner.querySelector("span").textContent = message;
+      banner.querySelector("button").onclick = exportProgress;
+    }
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        savedSnapshot = raw;
         if (parsed && typeof parsed === "object") {
           if (!parsed.days || typeof parsed.days !== "object") parsed.days = {};
           if (!parsed.notes || typeof parsed.notes !== "object") parsed.notes = {};
@@ -412,18 +446,57 @@
           return parsed;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      storageWarning("Could not read saved progress. Check browser storage before continuing.");
+    }
     return { days: {}, notes: {}, practiceSolved: {}, bookmarks: {} };
   }
 
-  function saveState(markSyncDirty = true) {
+  function saveState(markSyncDirty = true, next = state) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {}
-    if (markSyncDirty) noteLocalStateChange();
+      if (localStorage.getItem(STORAGE_KEY) !== savedSnapshot) {
+        unsaved = true;
+        renderOwnerSyncBar();
+        storageWarning("Another tab changed your progress. This tab cannot save. Back up any edits here before reloading.");
+        return false;
+      }
+      const raw = JSON.stringify(next);
+      localStorage.setItem(STORAGE_KEY, raw);
+      savedSnapshot = raw;
+    } catch (_) {
+      unsaved = true;
+      renderOwnerSyncBar();
+      storageWarning("Progress could not be saved. Download a backup before closing this tab, then check your browser storage.");
+      return false;
+    }
+    state = next;
+    pendingAnswer = false;
+    unsaved = false;
+    storageWarning("");
+    if (markSyncDirty) {
+      revision++;
+      noteLocalStateChange();
+    }
+    return true;
   }
 
   let state = loadState();
+
+  window.addEventListener("storage", event => {
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    if (event.newValue === savedSnapshot) return;
+    if (unsaved || pendingAnswer || !event.newValue || isEditableTarget(document.activeElement)) {
+      storageWarning("Progress changed in another tab. Back up any edits here before reloading.");
+      return;
+    }
+    state = loadState();
+    revision++;
+    storageWarning("");
+    if (syncBanksReady) {
+      updateMetaBar();
+      if (currentTab !== "random") renderCurrent();
+    }
+  });
   let currentTab = "pure";
   let selectedCalendarDay = null;
   let calendarYear = null;
@@ -1041,13 +1114,10 @@
     const dayRec = getDayRecord(dayKey);
     if (dayRec[category]?.questionId) {
       const found = window.H2_QUESTIONS.find(q => q.id === dayRec[category].questionId && q.category === category);
-      if (found) {
-        // Keep past days and any in-progress/completed attempt intact;
-        // auto-resync today's untouched question if new banks changed the global schedule.
-        const isToday = dayKey === getStudyDayKey();
-        if (!isToday || getQuestionStatus(found, dayRec[category]) !== "untouched" || found.id === chosen.id) {
-          return found;
-        }
+      if (!found) return null;
+      // Only reschedule today's untouched question.
+      if (dayKey !== getStudyDayKey() || getQuestionStatus(found, dayRec[category]) !== "untouched" || found.id === chosen.id) {
+        return found;
       }
     }
     dayRec[category] = { questionId: chosen.id, parts: {} };
@@ -2030,8 +2100,9 @@
   }
 
   function isNumericMatch(userVal, trueVal, exactRequired = false, dp = null) {
-    if (Math.abs(userVal - trueVal) < 1e-8) return { ok: true };
-    if (dp !== null && dp !== undefined) {
+    const tolerance = exactRequired ? 1e-14 * Math.max(1, Math.abs(trueVal)) : 1e-8;
+    if (Math.abs(userVal - trueVal) < tolerance) return { ok: true };
+    if (!exactRequired && dp !== null && dp !== undefined) {
       const rounded = Number(trueVal.toFixed(dp));
       if (Math.abs(userVal - rounded) < 1e-8) return { ok: true };
       return { ok: false };
@@ -2061,9 +2132,10 @@
       };
       const matchScalar = (rawItem, uRe, rawAns, tRe, exactRequired, dp) => {
         const res = isNumericMatch(uRe, tRe, !!exactRequired, dp);
-        const isPlainDec = /^[+-]?(?:\d+\.\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(rawItem);
+        const literal = rawItem.replace(/[()\s]/g, "");
+        const isPlainDec = /^[+-]?(?:\d+\.\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(literal);
         if (res.ok && exactRequired && isPlainDec) {
-          const fracDigits = ((rawItem.split(/[eE]/)[0]).split(".")[1] || "").length;
+          const fracDigits = ((literal.split(/[eE]/)[0]).split(".")[1] || "").length;
           const keyIsPlainDec = /^[+-]?(?:\d+\.\d*|\.\d+)$/.test(String(rawAns).trim());
           const exactTol = 1e-14 * Math.max(1, Math.abs(tRe));
           if (Math.abs(uRe - tRe) > exactTol || (!keyIsPlainDec && fracDigits >= 10)) {
@@ -2264,6 +2336,8 @@
       return {
         flaggedParts,
         flaggedAt,
+        flagEdits: raw.flagEdits,
+        deletedEntries: raw.deletedEntries,
         entries: raw.entries.length
           ? raw.entries.map(e => ({ id: e.id || "1", kind: e.kind === "note" ? "note" : "mistake", part: e.part || "", tags: Array.isArray(e.tags) ? e.tags : [], text: e.text || "", updatedAt: e.updatedAt || null }))
           : [{ id: "1", kind: "mistake", part: "", tags: [], text: "", updatedAt: null }]
@@ -2359,6 +2433,7 @@
     if (partFlagBtn && qId) {
       partFlagBtn.onclick = () => {
         const noteData = getQuestionNoteData(qId);
+        (noteData.flagEdits ??= {})[part.label] = Date.now();
         const list = noteData.flaggedParts;
         const pos = list.indexOf(part.label);
         if (pos >= 0) {
@@ -2457,6 +2532,7 @@
         onChange: (ast, evalStr) => {
           pState.asts[fIdx] = ast;
           pState.userInputs[fIdx] = evalStr;
+          if (!isRandom) pendingAnswer = true;
         },
         onEnter: () => { if (submitBtn && !submitBtn.disabled) submitBtn.click(); }
       });
@@ -2941,9 +3017,9 @@
         const latest = getQuestionNoteData(q.id);
         noteData.flaggedParts = latest.flaggedParts;
         noteData.flaggedAt = latest.flaggedAt;
+        noteData.flagEdits = latest.flagEdits;
         state.notes[q.id] = noteData;
-        saveState();
-        ind.textContent = "Saved";
+        ind.textContent = saveState() ? "Saved" : "Not saved";
       };
 
       const renderNoteEntries = () => {
@@ -2994,7 +3070,7 @@
           box.querySelectorAll(".note-kind-pill").forEach(btn => {
             btn.onclick = () => {
               entry.kind = btn.dataset.kind === "note" ? "note" : "mistake";
-              entry.updatedAt = new Date().toLocaleDateString("en-SG");
+              entry.updatedAt = new Date().toISOString();
               const nowNote = entry.kind === "note";
               box.querySelectorAll(".note-kind-pill").forEach(b => {
                 b.classList.toggle("selected", !nowNote && b.dataset.kind === "mistake");
@@ -3011,7 +3087,7 @@
           box.querySelectorAll(".note-part-pill").forEach(btn => {
             btn.onclick = () => {
               entry.part = btn.dataset.part || "";
-              entry.updatedAt = new Date().toLocaleDateString("en-SG");
+              entry.updatedAt = new Date().toISOString();
               box.querySelectorAll(".note-part-pill").forEach(b => b.classList.toggle("selected", b === btn));
               saveNoteData();
             };
@@ -3023,7 +3099,7 @@
               const idx = entry.tags.indexOf(t);
               if (idx >= 0) entry.tags.splice(idx, 1);
               else entry.tags.push(t);
-              entry.updatedAt = new Date().toLocaleDateString("en-SG");
+              entry.updatedAt = new Date().toISOString();
               chip.classList.toggle("selected");
               saveNoteData();
             };
@@ -3031,14 +3107,14 @@
 
           attachDollarAutoPair(ta, (val) => {
             entry.text = val;
-            entry.updatedAt = new Date().toLocaleDateString("en-SG");
+            entry.updatedAt = new Date().toISOString();
             syncPreview(entry.text);
             saveNoteData();
           });
 
           ta.oninput = (e) => {
             entry.text = e.target.value;
-            entry.updatedAt = new Date().toLocaleDateString("en-SG");
+            entry.updatedAt = new Date().toISOString();
             syncPreview(entry.text);
             saveNoteData();
           };
@@ -3046,6 +3122,7 @@
           const rmBtn = box.querySelector(".note-entry-remove");
           if (rmBtn) {
             rmBtn.onclick = () => {
+              (noteData.deletedEntries ??= {})[entry.id] = Date.now();
               noteData.entries.splice(eIdx, 1);
               saveNoteData();
               renderNoteEntries();
@@ -3063,7 +3140,7 @@
           part: "",
           tags: [],
           text: "",
-          updatedAt: new Date().toLocaleDateString("en-SG")
+          updatedAt: new Date().toISOString()
         });
         saveNoteData();
         renderNoteEntries();
@@ -3250,16 +3327,7 @@
 
     if (selectedCalendarDay) renderCalendarDetail(selectedCalendarDay);
 
-    main.querySelector("#btn-export").onclick = () => {
-      trackEvent({ type: "event", name: "backup_export" });
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `h2-math-backup-${getStudyDayKey()}.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    };
+    main.querySelector("#btn-export").onclick = exportProgress;
     const fileInput = main.querySelector("#import-file");
     main.querySelector("#btn-import").onclick = () => fileInput.click();
     fileInput.onchange = (e) => {
@@ -3288,8 +3356,10 @@
             }
             return;
           }
-          state = sanitized;
-          saveState();
+          if (!saveState(true, sanitized)) {
+            statusEl.textContent = "Could not store the backup. Current progress is unchanged.";
+            return;
+          }
           trackEvent({ type: "event", name: "backup_import" });
           renderCalendarView();
           updateMetaBar();
@@ -3321,6 +3391,17 @@
         };
       }
     }
+  }
+
+  function exportProgress() {
+    trackEvent({ type: "event", name: "backup_export" });
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `h2-math-backup-${getStudyDayKey()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   function sanitizeBackupState(parsed) {
@@ -3372,7 +3453,13 @@
           updatedAt: typeof rawNote.updatedAt === "string" ? rawNote.updatedAt : null
         }];
       }
-      notes[String(qId)] = { flaggedParts, flaggedAt, entries };
+      const note = { flaggedParts, flaggedAt, entries };
+      for (const key of ["flagEdits", "deletedEntries"]) {
+        if (isPlainObj(rawNote[key])) {
+          note[key] = Object.fromEntries(Object.entries(rawNote[key]).filter(([, t]) => Number.isSafeInteger(t) && t > 0));
+        }
+      }
+      notes[String(qId)] = note;
     }
     const practiceSolved = {};
     for (const [k, v] of Object.entries(parsed.practiceSolved || {})) {
@@ -3493,41 +3580,34 @@
     };
 
     const pickEntry = (lEntry, rEntry) => {
-      if (lEntry.updatedAt && rEntry.updatedAt) {
-        if (rEntry.updatedAt > lEntry.updatedAt) return rEntry;
-        if (lEntry.updatedAt > rEntry.updatedAt) return lEntry;
-      } else if (rEntry.updatedAt && !lEntry.updatedAt) {
-        return rEntry;
-      } else if (lEntry.updatedAt && !rEntry.updatedAt) {
-        return lEntry;
-      }
+      const lTime = parseNoteDateMs(lEntry.updatedAt);
+      const rTime = parseNoteDateMs(rEntry.updatedAt);
+      if (lTime !== rTime) return lTime > rTime ? lEntry : rEntry;
       if (!lEntry.text && rEntry.text) return rEntry;
       return lEntry;
     };
 
     const notes = {};
+    const newestTimes = (a = {}, b = {}) => {
+      const times = new Map(Object.entries(a));
+      for (const [key, time] of Object.entries(b)) times.set(key, Math.max(times.get(key) || 0, time));
+      return Object.fromEntries(times);
+    };
     const allNoteIds = new Set([...Object.keys(local.notes || {}), ...Object.keys(remote.notes || {})]);
     for (const qId of allNoteIds) {
       const lNote = local.notes[qId];
       const rNote = remote.notes[qId];
-      if (!lNote) {
-        notes[qId] = {
-          flaggedParts: [...(rNote.flaggedParts || [])],
-          flaggedAt: rNote.flaggedAt ?? null,
-          entries: (rNote.entries || []).map(e => ({ ...e, tags: [...(e.tags || [])] }))
-        };
+      if (!lNote || !rNote) {
+        notes[qId] = lNote || rNote;
         continue;
       }
-      if (!rNote) {
-        notes[qId] = {
-          flaggedParts: [...(lNote.flaggedParts || [])],
-          flaggedAt: lNote.flaggedAt ?? null,
-          entries: (lNote.entries || []).map(e => ({ ...e, tags: [...(e.tags || [])] }))
-        };
-        continue;
-      }
-      const flaggedParts = [...new Set([...(lNote.flaggedParts || []), ...(rNote.flaggedParts || [])])];
-      const flaggedAt = pickNewerFlaggedAt(lNote.flaggedAt ?? null, rNote.flaggedAt ?? null);
+      const flagEdits = newestTimes(lNote.flagEdits, rNote.flagEdits);
+      const deletedEntries = newestTimes(lNote.deletedEntries, rNote.deletedEntries);
+      const flaggedParts = [...new Set([...lNote.flaggedParts, ...rNote.flaggedParts])].filter(label => {
+        if (!Object.hasOwn(flagEdits, label)) return true;
+        return [lNote, rNote].some(n => n.flagEdits?.[label] === flagEdits[label] && n.flaggedParts.includes(label));
+      });
+      const flaggedAt = flaggedParts.length ? pickNewerFlaggedAt(lNote.flaggedAt, rNote.flaggedAt) : null;
       const byId = new Map();
       for (const e of lNote.entries || []) {
         byId.set(e.id, { ...e, tags: [...(e.tags || [])] });
@@ -3537,11 +3617,14 @@
         const existing = byId.get(e.id);
         byId.set(e.id, existing ? pickEntry(existing, clone) : clone);
       }
-      const realEntries = [...byId.values()].filter(e => !isEmptyPlaceholder(e));
+      const realEntries = [...byId.values()].filter(e => !isEmptyPlaceholder(e) &&
+        !(Object.hasOwn(deletedEntries, e.id) && deletedEntries[e.id] >= parseNoteDateMs(e.updatedAt)));
       const entries = realEntries.length
         ? realEntries
         : [{ id: "1", kind: "mistake", part: "", tags: [], text: "", updatedAt: null }];
       notes[qId] = { flaggedParts, flaggedAt, entries };
+      if (Object.keys(flagEdits).length) notes[qId].flagEdits = flagEdits;
+      if (Object.keys(deletedEntries).length) notes[qId].deletedEntries = deletedEntries;
     }
 
     const practiceSolved = {};
@@ -3645,7 +3728,7 @@
 
   function hasMeaningfulLocalState(st) {
     if (!st || typeof st !== "object") return false;
-    if (Object.keys(st.practiceSolved || {}).length > 0) return true;
+    if (Object.keys(st.bookmarks || {}).length || Object.keys(st.practiceSolved || {}).length) return true;
     for (const dayRec of Object.values(st.days || {})) {
       for (const cat of ["pure", "stats"]) {
         const rec = dayRec?.[cat];
@@ -3656,6 +3739,7 @@
     }
     for (const note of Object.values(st.notes || {})) {
       if (!note) continue;
+      if (note.deletedEntries || note.flagEdits) return true;
       if (Array.isArray(note.flaggedParts) && note.flaggedParts.length > 0) return true;
       if (Array.isArray(note.entries) && note.entries.some(e => e && (e.text || e.part || (e.tags && e.tags.length)))) {
         return true;
@@ -3692,7 +3776,10 @@
     if (!meta) return;
     let label = "Cloud sync: Ready";
     let color = "var(--muted)";
-    if (syncRuntimeStatus === "syncing") {
+    if (unsaved) {
+      label = "Cloud sync: Paused until progress is saved";
+      color = "var(--bad)";
+    } else if (syncRuntimeStatus === "syncing") {
       label = "Cloud sync: Syncing…";
     } else if (syncRuntimeStatus === "auth_error") {
       label = "Cloud sync: Invalid token (re-link with #sync=TOKEN)";
@@ -3715,22 +3802,32 @@
 
   function applySyncedState(nextState) {
     const cleanNext = sanitizeBackupState(nextState) || { days: {}, notes: {}, practiceSolved: {} };
-    if (JSON.stringify(state) === JSON.stringify(cleanNext)) return;
-    state = cleanNext;
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {}
+    if (JSON.stringify(state) === JSON.stringify(cleanNext)) return true;
+    // Replacing state detaches the current editor's event handlers from its record.
+    if (isEditableTarget(document.activeElement)) {
+      document.activeElement.addEventListener("blur", () => syncPull({ force: true }), { once: true });
+      return false;
+    }
+    if (!saveState(false, cleanNext)) throw new Error("Could not save synced progress");
     updateMetaBar();
-    const activeEl = typeof document !== "undefined" ? document.activeElement : null;
-    if (!isEditableTarget(activeEl) && typeof document !== "undefined" && document.getElementById("main-content")) {
-      renderCurrent();
+    if (document.getElementById("main-content")) renderCurrent();
+    return true;
+  }
+
+  function canSyncSnapshot(meta) {
+    try {
+      return !unsaved && localStorage.getItem(STORAGE_KEY) === savedSnapshot &&
+        loadSyncMeta()?.token === meta.token;
+    } catch (_) {
+      return false;
     }
   }
 
   async function syncPush({ keepalive = false, retries = 2 } = {}) {
     const meta = loadSyncMeta();
     if (!meta || !meta.token || isLocalAnalyticsHost() || syncRuntimeStatus === "auth_error") return;
-    if (syncInFlight && !keepalive) return;
+    if (syncInFlight || !canSyncSnapshot(meta)) return;
+    const sentRevision = revision;
     if (syncDebounceTimer) {
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
@@ -3760,11 +3857,9 @@
       }
       if (res.status === 409) {
         const data = await res.json().catch(() => ({}));
+        if (!canSyncSnapshot(meta)) return;
+        if (data.state && !applySyncedState(mergeSyncState(state, data.state))) return;
         meta.version = Number.isInteger(data.version) && data.version >= 0 ? data.version : 0;
-        if (data.state) {
-          const merged = mergeSyncState(state, data.state);
-          applySyncedState(merged);
-        }
         meta.dirty = true;
         saveSyncMeta(meta);
         syncInFlight = false;
@@ -3777,17 +3872,23 @@
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (!canSyncSnapshot(meta)) return;
       meta.version = Number.isInteger(data.version) && data.version >= 0 ? data.version : (meta.version + 1);
       meta.updatedAt = typeof data.updatedAt === "number" ? data.updatedAt : Date.now();
-      meta.dirty = false;
+      meta.dirty = revision !== sentRevision;
       saveSyncMeta(meta);
-      syncRuntimeStatus = "synced";
+      syncRuntimeStatus = meta.dirty ? "idle" : "synced";
+      if (meta.dirty) {
+        syncInFlight = false;
+        await syncPush();
+      }
     } catch (_) {
       meta.dirty = true;
-      saveSyncMeta(meta);
+      if (canSyncSnapshot(meta)) saveSyncMeta(meta);
       syncRuntimeStatus = (typeof navigator !== "undefined" && navigator.onLine === false) ? "offline" : "error";
     } finally {
       syncInFlight = false;
+      if (syncRuntimeStatus === "syncing") syncRuntimeStatus = "idle";
       renderOwnerSyncBar();
     }
   }
@@ -3797,6 +3898,12 @@
     if (!meta || !meta.token || isLocalAnalyticsHost() || syncInFlight || syncRuntimeStatus === "auth_error") return;
     if (!force && Date.now() - lastPullAt < 5000) return;
 
+    if (pendingAnswer) {
+      if (!saveState()) return;
+      meta.dirty = true;
+    }
+    if (!canSyncSnapshot(meta)) return;
+    const startRevision = revision;
     lastPullAt = Date.now();
     syncInFlight = true;
     syncRuntimeStatus = "syncing";
@@ -3819,6 +3926,9 @@
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (!canSyncSnapshot(meta)) return;
+      if (pendingAnswer && !saveState()) return;
+      if (revision !== startRevision) meta.dirty = true;
       const serverVersion = Number.isInteger(data.version) && data.version >= 0 ? data.version : 0;
       const serverUpdatedAt = typeof data.updatedAt === "number" ? data.updatedAt : 0;
 
@@ -3837,12 +3947,14 @@
         }
       } else {
         const remoteSanitized = sanitizeBackupState(data.state) || { days: {}, notes: {}, practiceSolved: {} };
+        // Older Worker builds omitted bookmarks even after accepting a successful upload.
+        if (serverVersion > meta.version && !data.state.bookmarks && Object.keys(state.bookmarks || {}).length) meta.dirty = true;
         if (serverVersion > meta.version && !meta.dirty && (meta.version > 0 || !hasMeaningfulLocalState(state))) {
           meta.version = serverVersion;
           meta.updatedAt = serverUpdatedAt;
           meta.dirty = false;
+          if (!applySyncedState(remoteSanitized)) return;
           saveSyncMeta(meta);
-          applySyncedState(remoteSanitized);
           syncRuntimeStatus = "synced";
         } else if (serverVersion > meta.version) {
           const merged = mergeSyncState(state, remoteSanitized);
@@ -3850,8 +3962,8 @@
           meta.version = serverVersion;
           meta.updatedAt = serverUpdatedAt;
           meta.dirty = needsPush;
+          if (!applySyncedState(merged)) return;
           saveSyncMeta(meta);
-          applySyncedState(merged);
           if (needsPush) nextAction = "push";
           else syncRuntimeStatus = "synced";
         } else if (serverVersion < meta.version) {
@@ -3859,8 +3971,8 @@
           meta.version = serverVersion;
           meta.updatedAt = serverUpdatedAt;
           meta.dirty = true;
+          if (!applySyncedState(merged)) return;
           saveSyncMeta(meta);
-          applySyncedState(merged);
           nextAction = "push";
         } else if (meta.dirty) {
           nextAction = "push";
@@ -3874,6 +3986,7 @@
       syncRuntimeStatus = (typeof navigator !== "undefined" && navigator.onLine === false) ? "offline" : "error";
     } finally {
       syncInFlight = false;
+      if (syncRuntimeStatus === "syncing") syncRuntimeStatus = "idle";
       renderOwnerSyncBar();
     }
 
@@ -4361,6 +4474,7 @@
         e.stopPropagation();
         const qId = btn.dataset.unflag;
         const nd = getQuestionNoteData(qId);
+        for (const label of nd.flaggedParts) (nd.flagEdits ??= {})[label] = Date.now();
         nd.flaggedParts = [];
         nd.flaggedAt = null;
         state.notes[qId] = nd;
@@ -4398,7 +4512,8 @@
       if (!q) return;
       const div = document.createElement("div");
       div.className = "mistake-entry";
-      const latestDate = nonEmpty.map(e => e.updatedAt).filter(Boolean).slice(-1)[0] || "";
+      const latest = Math.max(0, ...nonEmpty.map(e => parseNoteDateMs(e.updatedAt)));
+      const latestDate = latest ? new Date(latest).toLocaleDateString("en-SG") : "";
       div.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -4439,6 +4554,7 @@
           sub.querySelector("[data-edit-entry]").onclick = () => renderEditMode();
           sub.querySelector("[data-del-entry]").onclick = () => {
             const fresh = getQuestionNoteData(qId);
+            (fresh.deletedEntries ??= {})[entry.id] = Date.now();
             const idx = fresh.entries.findIndex(e => e.id === entry.id && e.text === entry.text);
             if (idx >= 0) fresh.entries.splice(idx, 1);
             else {
@@ -4537,7 +4653,7 @@
               target.part = draftPart;
               target.tags = Array.from(draftTags);
               target.text = ta.value;
-              target.updatedAt = new Date().toLocaleDateString("en-SG");
+              target.updatedAt = new Date().toISOString();
             }
             state.notes[qId] = fresh;
             saveState();
@@ -5897,6 +6013,7 @@
   }
 
   function switchTab(tab, keepRandom = false) {
+    if (!syncBanksReady) return;
     if (currentTab === "random" && randomQuestion) syncBookmarkProgress(randomQuestion.id, randomState);
     closeSnapshotModal();
     const prevTab = currentTab;
@@ -5958,7 +6075,24 @@
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
 
+  let displayedDay = getStudyDayKey();
+
+  function refreshStudyDay() {
+    const today = getStudyDayKey();
+    if (today === displayedDay || !syncBanksReady) return;
+    displayedDay = today;
+    if (pendingAnswer) saveState();
+    updateMetaBar();
+    if (currentTab === "calendar") {
+      calendarYear = calendarMonth = selectedCalendarDay = null;
+      renderCalendarView();
+    } else if (currentTab === "pure" || currentTab === "stats") {
+      renderCurrent();
+    }
+  }
+
   function updateCountdown() {
+    refreshStudyDay();
     const ms = getMsUntilNext6AM();
     const totalSec = Math.floor(ms / 1000);
     const h = String(Math.floor(totalSec / 3600)).padStart(2, "0");
@@ -5969,13 +6103,13 @@
 
   function loadBankScripts() {
     const files = Array.isArray(window.H2_BANK_FILES) ? window.H2_BANK_FILES : [];
-    if (!files.length) return Promise.resolve();
-    return Promise.all(files.map(src => new Promise((resolve) => {
+    if (!files.length || !window.registerQuestions) return Promise.reject(new Error("Missing question bank manifest or registry"));
+    return Promise.all(files.map(src => new Promise((resolve, reject) => {
       const s = document.createElement("script");
       s.src = src;
       s.async = false;
       s.onload = resolve;
-      s.onerror = resolve;
+      s.onerror = () => reject(new Error(src));
       document.body.appendChild(s);
     })));
   }
@@ -6156,8 +6290,17 @@
       else if (e.key === "w" || e.key === "W") toggleTool("scratchpad-modal", openScratchpadModal, closeScratchpadModal);
       else if (e.key === "a" || e.key === "A") toggleTool("ask-modal", openAskModal, closeAskModal);
     });
-    await loadBankScripts();
+    try {
+      await loadBankScripts();
+    } catch (error) {
+      console.error("Question bank load failed", error);
+      const main = document.getElementById("main-content");
+      main.innerHTML = '<div class="card" role="alert"><p>Some questions could not load. Your saved progress is unchanged. Check your connection and try again.</p><button class="btn">Retry</button></div>';
+      main.querySelector("button").onclick = () => location.reload();
+      return;
+    }
     syncBanksReady = true;
+    displayedDay = getStudyDayKey();
     const qParam = new URLSearchParams(window.location.search).get("q");
     const linkedQ = qParam && Array.isArray(window.H2_QUESTIONS)
       ? window.H2_QUESTIONS.find(x => x.id === qParam)
@@ -6178,6 +6321,7 @@
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") refreshStudyDay();
         if (document.visibilityState === "hidden" && currentTab === "random" && randomQuestion) {
           syncBookmarkProgress(randomQuestion.id, randomState);
         }
