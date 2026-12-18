@@ -42,7 +42,7 @@ A few extra study tools stay hidden until you open them:
 - `PROMPT-GUIDE.MD`: LLM prompt template for converting past-paper PDFs into question bank `.js` files.
 - `sw.js`: network-first Service Worker with offline cache fallback.
 - `tests/math.test.js`: automated Node test suite for the math evaluator, grader, calculator, escaping, and question bank self-check.
-- `worker/worker.js` and `worker/schema.sql`: optional Cloudflare Worker and D1 schema for anonymous daily visit and completion counts.
+- `worker/worker.js` and `worker/schema.sql`: Cloudflare Worker and D1 schema for usage statistics, solver ranks and private owner sync.
 
 ## Adding question banks
 
@@ -65,7 +65,9 @@ Open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (suc
 
 ## Notes
 
-The browser keeps progress, notes, flags and bookmarks in `localStorage`. Export a backup from Calendar before clearing site data. Only the site owner can opt into private progress sync.
+The browser saves progress, notes, flags and bookmarks in IndexedDB. On the first visit after the upgrade, the app copies existing progress from `localStorage` and keeps the original as a backup. Export a fresh JSON backup from Calendar before clearing site data. Older JSON backups still work.
+
+Only the site owner can enable private sync. The first authenticated request copies the original D1 snapshot into separate records for study days, notes, practice results and bookmarks. Later syncs transfer changes since the last saved version, including deletions.
 
 The hosted site sends usage data to `api.h2mathle.com`. A random browser ID resets at 6 AM Singapore time. The Worker hashes it for the study day, falling back to the IP address and browser information for older clients or when browser storage is unavailable. The analytics database stores the hash, visit times, referring site, country, device type, question IDs, modes, results, part counts, checks, reveals, elapsed time and solver ranks. It also counts tab visits, tool use and study actions. It stores no raw IP addresses, answer text or notes. Analytics records have no automatic expiry.
 

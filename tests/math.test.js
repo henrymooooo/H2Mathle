@@ -1202,6 +1202,7 @@ function browserSession(storage) {
   if (storage) tab.localStorage = storage;
   const handlers = {};
   tab.addEventListener = (type, fn) => { handlers[type] = fn; };
+  tab.TextEncoder = TextEncoder;
   tab.location = { protocol: "https:", hostname: "www.h2mathle.com" };
   tab.H2_QUESTIONS = H2_QUESTIONS;
   tab.H2_BANK_FILES = H2_BANK_FILES;
@@ -1383,4 +1384,53 @@ test("a change during a cloud download survives and is sent with the merged stat
   assert.equal(upload.baseVersion, 2);
   assert.deepEqual(Object.keys(upload.state.bookmarks).sort(), ["local", "remote"]);
   assert.equal(tab.H2Sync.status().dirty, false);
+});
+
+test("incremental sync batches large uploads and only sends changed records and deletions", async () => {
+  const tab = browserSession();
+  tab.localStorage.setItem("h2_owner_sync_v1", JSON.stringify({ token: "test", dirty: true }));
+  const uploads = [];
+  tab.fetch = async (url, request) => {
+    const result = request.method === "GET" ? { version: 0, changes: [] } : { version: uploads.push(JSON.parse(request.body)) };
+    return { ok: true, json: async () => result };
+  };
+  for (let i = 0; i < 600; i++) tab.session.state.notes["Q" + i] = { text: "x".repeat(1000) };
+  await tab.H2Sync.syncNow();
+  assert.equal(uploads.length, 2);
+  assert.equal(uploads.flatMap(u => u.changes).length, 600);
+  delete tab.session.state.notes.Q1;
+  tab.session.state.practiceSolved.Q2 = { solvedAt: "2026-12-18" };
+  tab.session.saveState();
+  await tab.session.syncPush();
+  assert.deepEqual(uploads[2], { baseVersion: 2, changes: [
+    ["notes", "Q1", null], ["practiceSolved", "Q2", { solvedAt: "2026-12-18" }]
+  ] });
+});
+
+test("a concurrent cloud deletion survives an unrelated offline edit and retry", async () => {
+  const tab = browserSession();
+  tab.localStorage.setItem("h2_owner_sync_v1", JSON.stringify({ token: "test" }));
+  tab.document.getElementById = id => ["today-progress", "streak-count"].includes(id) ? {} : null;
+  const sent = [];
+  tab.fetch = async (url, request) => {
+    if (request.method === "GET") {
+      const first = url.endsWith("?since=0");
+      return { ok: true, json: async () => ({
+        version: first ? 1 : 2,
+        changes: [["bookmarks", "Q1", first ? { savedAt: 123, parts: {} } : null]]
+      }) };
+    }
+    sent.push(JSON.parse(request.body));
+    if (sent.length === 1) return { status: 409, json: async () => ({ version: 2, changes: [["bookmarks", "Q1", null]] }) };
+    return { ok: true, json: async () => ({ version: 3 }) };
+  };
+  await tab.H2Sync.syncNow();
+  assert.ok(tab.session.state.bookmarks.Q1);
+  tab.session.state.practiceSolved.Q2 = { solvedAt: "2026-12-18" };
+  tab.session.saveState();
+  await tab.session.syncPush();
+  assert.equal(tab.session.state.bookmarks.Q1, undefined);
+  assert.deepEqual(sent.map(body => body.baseVersion), [1, 2]);
+  assert.deepEqual(sent[1].changes, [["practiceSolved", "Q2", { solvedAt: "2026-12-18" }]]);
+  assert.equal(tab.H2Sync.status().version, 3);
 });

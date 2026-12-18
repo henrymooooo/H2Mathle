@@ -101,22 +101,13 @@ function corsHeadersForSync(origin) {
   return headers;
 }
 
-async function ensureOwnerSyncTable(db) {
-  await db.batch([db.prepare(OWNER_SYNC_TABLE_SQL).bind()]);
-}
-
-async function runSyncDbOp(db, fn) {
-  try {
-    return await fn();
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (/no such table/i.test(msg)) {
-      await ensureOwnerSyncTable(db);
-      return await fn();
-    }
-    throw err;
-  }
-}
+const OWNER_RECORDS_SQL = `CREATE TABLE IF NOT EXISTS owner_records (
+  section TEXT NOT NULL,
+  id TEXT NOT NULL,
+  value TEXT,
+  version INTEGER NOT NULL,
+  PRIMARY KEY (section, id)
+);`;
 
 function jsonResponse(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -429,115 +420,102 @@ async function handleOwnerSync(request, env, method) {
     return jsonResponse({ error: "Unauthorized" }, 401, corsHeaders);
   }
 
-  if (method === "GET") {
-    const batchRes = await runSyncDbOp(env.DB, () =>
-      env.DB.batch([
-        env.DB.prepare("SELECT version, payload, updated_at FROM owner_sync WHERE id = 1").bind()
-      ])
-    );
-    const row = batchRes[0]?.results?.[0] || null;
-    if (!row) {
-      return jsonResponse({ ok: true, version: 0, updatedAt: 0, state: null }, 200, corsHeaders);
+  const url = new URL(request.url);
+  const incremental = url.searchParams.has("since");
+  const since = Number(url.searchParams.get("since"));
+  if (!Number.isSafeInteger(since) || since < 0) return jsonResponse({ error: "Invalid cursor" }, 400, corsHeaders);
+
+  const db = env.DB;
+  const stmt = (sql, ...args) => db.prepare(sql).bind(...args);
+  const head = "SELECT version, value AS updated_at FROM owner_records WHERE section = '' AND id = ''";
+  const read = async (conflict = false) => {
+    const [info, rows] = await db.batch([
+      stmt(head),
+      stmt("SELECT section, id, value FROM owner_records WHERE section <> '' AND (version > ? OR ? > (SELECT version FROM owner_records WHERE section = '')) ORDER BY section, id",
+        incremental ? since : 0, since)
+    ]);
+    const { version, updated_at } = info.results[0];
+    const result = { ok: !conflict, version, updatedAt: Number(updated_at) };
+    if (incremental) {
+      result.changes = rows.results.map(r => [r.section, r.id, JSON.parse(r.value)]);
+    } else {
+      const state = { days: {}, notes: {}, practiceSolved: {}, bookmarks: {} };
+      for (const r of rows.results) {
+        if (r.value !== null) state[r.section][r.id] = JSON.parse(r.value);
+      }
+      result.state = version ? state : null;
     }
-    let state = null;
-    try {
-      state = JSON.parse(row.payload);
-    } catch (_) {
-      state = null;
-    }
-    return jsonResponse(
-      {
-        ok: true,
-        version: Number(row.version) || 0,
-        updatedAt: Number(row.updated_at) || 0,
-        state
-      },
-      200,
-      corsHeaders
-    );
-  }
-
-  const rawBody = await readBoundedText(request, MAX_SYNC_BYTES);
-  if (rawBody === null) {
-    return jsonResponse({ error: "Payload too large" }, 413, corsHeaders);
-  }
-
-  let body;
-  try {
-    body = JSON.parse(rawBody);
-  } catch (_) {
-    return jsonResponse({ error: "Invalid JSON" }, 400, corsHeaders);
-  }
-
-  if (
-    !isPlainObject(body) ||
-    !Number.isInteger(body.baseVersion) ||
-    body.baseVersion < 0 ||
-    !validateSyncState(body.state)
-  ) {
-    return jsonResponse({ error: "Invalid sync payload" }, 400, corsHeaders);
-  }
-
-  const canonicalState = {
-    days: body.state.days,
-    notes: body.state.notes || {},
-    practiceSolved: body.state.practiceSolved || {},
-    bookmarks: body.state.bookmarks || {}
+    if (conflict) result.error = "Version conflict";
+    return jsonResponse(result, conflict ? 409 : 200, corsHeaders);
   };
-  const serialized = JSON.stringify(canonicalState);
-  const nowMs = Date.now();
-  const baseVersion = body.baseVersion;
-  const nextVersion = baseVersion + 1;
 
-  const batchRes = await runSyncDbOp(env.DB, () => {
-    const writeStmt =
-      baseVersion === 0
-        ? env.DB
-            .prepare(
-              "INSERT OR IGNORE INTO owner_sync (id, version, payload, updated_at) VALUES (1, 1, ?, ?)"
-            )
-            .bind(serialized, nowMs)
-        : env.DB
-            .prepare(
-              "UPDATE owner_sync SET version = version + 1, payload = ?, updated_at = ? WHERE id = 1 AND version = ?"
-            )
-            .bind(serialized, nowMs, baseVersion);
-    const readStmt = env.DB
-      .prepare("SELECT version, payload, updated_at FROM owner_sync WHERE id = 1")
-      .bind();
-    return env.DB.batch([writeStmt, readStmt]);
-  });
+  // Keep the original snapshot intact. Import it and publish the cursor in one transaction.
+  const initialize = async () => {
+    await db.batch([
+      stmt(OWNER_SYNC_TABLE_SQL),
+      stmt(OWNER_RECORDS_SQL),
+      stmt("CREATE INDEX IF NOT EXISTS owner_changes ON owner_records(version)"),
+      stmt(`INSERT INTO owner_records(section,id,value,version)
+        SELECT groups.key, entries.key, CASE WHEN entries.type='text' THEN json_quote(entries.value) ELSE entries.value END, old.version
+        FROM owner_sync old, json_each(old.payload) groups, json_each(groups.value) entries
+        WHERE groups.key IN ('days','notes','practiceSolved','bookmarks')
+          AND NOT EXISTS (SELECT 1 FROM owner_records WHERE section = '')`),
+      stmt(`INSERT OR IGNORE INTO owner_records(section,id,value,version)
+        VALUES ('','',COALESCE((SELECT updated_at FROM owner_sync WHERE id=1),0),
+        COALESCE((SELECT version FROM owner_sync WHERE id=1),0))`)
+    ]);
+  };
 
-  const writeRes = batchRes[0];
-  const row = batchRes[1]?.results?.[0] || null;
-  const updated =
-    writeRes && writeRes.meta && typeof writeRes.meta.changes === "number"
-      ? writeRes.meta.changes > 0
-      : Boolean(row && Number(row.version) === nextVersion && Number(row.updated_at) === nowMs);
-
-  if (updated) {
-    return jsonResponse({ ok: true, version: nextVersion, updatedAt: nowMs }, 200, corsHeaders);
-  }
-
-  let rowState = null;
-  if (row && typeof row.payload === "string") {
-    try {
-      rowState = JSON.parse(row.payload);
-    } catch (_) {
-      rowState = null;
+  const write = async (base, changes) => {
+    const now = Date.now();
+    const guard = "(SELECT version FROM owner_records WHERE section = '' AND id = '') = ?";
+    const statements = [];
+    if (!incremental) {
+      statements.push(stmt("UPDATE owner_records SET value=NULL, version=? WHERE section <> '' AND " + guard, base + 1, base));
     }
+    // Advance the cursor last so a stale request cannot change even one record.
+    statements.push(
+      stmt(`INSERT INTO owner_records(section,id,value,version)
+        SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]'), json_extract(value,'$[2]'), ?
+        FROM json_each(?) WHERE ${guard}
+        ON CONFLICT(section,id) DO UPDATE SET value=excluded.value, version=excluded.version`,
+        base + 1, JSON.stringify(changes), base),
+      stmt("UPDATE owner_records SET version=?, value=? WHERE section='' AND id='' AND version=?", base + 1, now, base)
+    );
+    const results = await db.batch(statements);
+    if (!results.at(-1).meta.changes) return read(true);
+    return jsonResponse({ ok: true, version: base + 1, updatedAt: now }, 200, corsHeaders);
+  };
+
+  let operation = read;
+  if (method === "PUT") {
+    const raw = await readBoundedText(request, incremental ? 1800000 : MAX_SYNC_BYTES);
+    if (raw === null) return jsonResponse({ error: "Payload too large" }, 413, corsHeaders);
+    let body;
+    try { body = JSON.parse(raw); } catch (_) {
+      return jsonResponse({ error: "Invalid JSON" }, 400, corsHeaders);
+    }
+    const sections = ["days", "notes", "practiceSolved", "bookmarks"];
+    const changes = incremental ? body?.changes : validateSyncState(body?.state) &&
+      sections.flatMap(section => Object.entries(body.state[section] || {}).map(([id, value]) => [section, id, value]));
+    if (!Number.isSafeInteger(body?.baseVersion) || body.baseVersion < 0 ||
+        !Array.isArray(changes) || (incremental && (since !== body.baseVersion || !changes.length)) ||
+        !changes.every(row => Array.isArray(row) && row.length === 3 && sections.includes(row[0]) &&
+          typeof row[1] === "string" && (row[0] === "days" ? DAY_RE : /^[A-Za-z0-9_-]{1,128}$/).test(row[1]) &&
+          !["__proto__", "constructor", "prototype"].includes(row[1]) &&
+          (row[2] === null || isPlainObject(row[2])))) {
+      return jsonResponse({ error: "Invalid sync payload" }, 400, corsHeaders);
+    }
+    operation = () => write(body.baseVersion, changes);
   }
-  return jsonResponse(
-    {
-      ok: false,
-      error: "Version conflict",
-      version: row ? Number(row.version) || 0 : 0,
-      updatedAt: row ? Number(row.updated_at) || 0 : 0,
-      state: rowState
-    },
-    409,
-    corsHeaders
-  );
+  try {
+    const [current] = await db.batch([stmt(head)]);
+    if (!current.results.length) await initialize();
+  } catch (error) {
+    if (!/no such table/i.test(String(error))) throw error;
+    await initialize();
+  }
+  return operation();
 }
 
 async function handleAdminStats(request, env, url) {
