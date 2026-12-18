@@ -116,6 +116,18 @@ test("exports and manifest question bank integrity", () => {
   }
 });
 
+test("question registration keeps the first copy and order across papers", () => {
+  const tab = createSandbox();
+  const first = { id: "Q1" };
+  const second = { id: "Q2" };
+  tab.H2_QUESTIONS = [first];
+  loadScript(tab, "questions.js");
+  tab.registerQuestions([{ id: "Q1" }, second, { id: "Q2" }]);
+  tab.registerQuestions([{ id: "Q2" }, { id: "Q3" }]);
+  assert.deepEqual(tab.H2_QUESTIONS, [first, second, { id: "Q3" }]);
+  assert.equal(tab.H2_QUESTIONS[1], second);
+});
+
 test("unary-minus precedence in H2Grader.evalComplex", () => {
   approx(H2Grader.evalComplex("-2^2").re, -4, 1e-12, "-2^2");
   approx(H2Grader.evalComplex("(-2)^2").re, 4, 1e-12, "(-2)^2");
@@ -1322,6 +1334,33 @@ test("service worker removes only outdated H2 Mathle caches", async () => {
   handlers.activate({ waitUntil(promise) { done = promise; } });
   await done;
   assert.deepEqual(deleted, ["h2-daily-math-v1"]);
+});
+
+test("cloud downloads use the same save guard and never echo a clean download", async () => {
+  const tab = browserSession();
+  tab.document.getElementById = id => ["today-progress", "streak-count"].includes(id) ? {} : null;
+  tab.localStorage.setItem("h2_owner_sync_v1", JSON.stringify({ token: "test", version: 1 }));
+  const methods = [];
+  tab.fetch = async (_, request) => {
+    methods.push(request.method);
+    return { ok: true, json: async () => ({
+      version: 2, state: { days: {}, bookmarks: { Q1: { savedAt: 123 } } }
+    }) };
+  };
+  const setItem = tab.localStorage.setItem;
+  tab.localStorage.setItem = () => { throw new Error("quota"); };
+  await tab.H2Sync.syncNow();
+  assert.equal(tab.H2Sync.status().version, 1);
+  assert.equal(tab.session.state.bookmarks.Q1, undefined);
+  tab.localStorage.setItem = setItem;
+  const reopened = browserSession(tab.localStorage);
+  reopened.fetch = tab.fetch;
+  reopened.document.getElementById = tab.document.getElementById;
+  await reopened.H2Sync.syncNow();
+  assert.equal(reopened.H2Sync.status().version, 2);
+  assert.equal(reopened.H2Sync.status().dirty, false);
+  assert.equal(JSON.parse(tab.localStorage.getItem("h2_daily_math_v1")).bookmarks.Q1.savedAt, 123);
+  assert.deepEqual(methods, ["GET", "GET"]);
 });
 
 test("a change during a cloud download survives and is sent with the merged state", async () => {

@@ -1,9 +1,12 @@
 window.H2_QUESTIONS = window.H2_QUESTIONS || [];
 
-window.registerQuestions = function (list) {
-  for (const q of list) {
-    if (!window.H2_QUESTIONS.some(existing => existing.id === q.id)) {
+{
+  const ids = new Set(window.H2_QUESTIONS.map(q => q.id));
+  window.registerQuestions = function (list) {
+    for (const q of list) {
+      if (ids.has(q.id)) continue;
+      ids.add(q.id);
       window.H2_QUESTIONS.push(q);
     }
-  }
-};
+  };
+}
