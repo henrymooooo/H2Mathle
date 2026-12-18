@@ -797,7 +797,7 @@
       state.ptLine.layers.originVecs = true;
       state.cam = { yaw: 0.72, pitch: 0.42, zoom: 0.92 };
       renderAll();
-      el.canvas3D.scrollIntoView({ behavior: "smooth", block: "center" });
+      L.scrollToCanvas(el.canvas3D);
     };
 
     el.acjcCheck.onclick = () => {

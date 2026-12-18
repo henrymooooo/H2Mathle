@@ -694,6 +694,18 @@ test("trig/log powers and unparenthesized function arguments in H2Grader", () =>
   assert.ok(!/[\u0000-\u001f]/.test(cleaned), `preprocessExpr should not leak control chars: ${cleaned}`);
 });
 
+test("lab scrolling follows changes to the reduced motion preference", () => {
+  const lab = createSandbox();
+  loadScript(lab, "labs/shared.js");
+  const calls = [];
+  const canvas = { scrollIntoView: options => calls.push(options.behavior) };
+  for (const reduced of [false, true]) {
+    lab.matchMedia = query => ({ matches: reduced && query === "(prefers-reduced-motion: reduce)" });
+    lab.H2Labs.scrollToCanvas(canvas);
+  }
+  assert.deepEqual(calls, ["smooth", "instant"]);
+});
+
 test("visual labs math self-checks", () => {
   const labFiles = [
     "labs/shared.js",

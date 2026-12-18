@@ -2806,9 +2806,13 @@
       }
       renderPartCard(pCard, part, idx, record, isRandom, qMeta);
       if (animClass) {
-        pCard.classList.remove("shake", "pop-ok");
-        void pCard.offsetWidth;
         pCard.classList.add(animClass);
+        pCard.onanimationend = (event) => {
+          if (event.target === pCard) pCard.classList.remove(animClass);
+        };
+        for (const animation of pCard.getAnimations()) {
+          if (animation.animationName === "gentleShake") animation.currentTime = 0;
+        }
       }
       updateMetaBar();
     };
@@ -3348,7 +3352,7 @@
   }
 
   // -------------------- 8. CALENDAR VIEW --------------------
-  function renderCalendarView() {
+  function renderCalendarView(changeMonth = false) {
     setPageTitle("Calendar");
     syncUrlQuestion(null);
     activeQuestionId = null;
@@ -3399,14 +3403,20 @@
       `;
     }
 
-    main.innerHTML = `
+    if (changeMonth) {
+      main.querySelector(".cal-header h2").textContent = monthName;
+      main.querySelector(".cal-grid").innerHTML = gridHtml;
+      const today = main.querySelector("#cal-today");
+      if (isCurrentMonth && document.activeElement === today) main.querySelector("#cal-prev").focus();
+      today.hidden = isCurrentMonth;
+    } else main.innerHTML = `
       <div class="card animate-in">
         <div class="cal-header">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <button class="btn" id="cal-prev" aria-label="Previous month">←</button>
-            <h2 style="margin:0;">${monthName}</h2>
             <button class="btn" id="cal-next" aria-label="Next month">→</button>
-            ${!isCurrentMonth ? `<button class="btn btn-ghost" id="cal-today">Today</button>` : ""}
+            <h2 style="margin:0;">${monthName}</h2>
+            <button class="btn btn-ghost" id="cal-today" ${isCurrentMonth ? "hidden" : ""}>Today</button>
           </div>
           <small style="color:var(--muted);">Left dot = Pure • Right dot = Stats</small>
         </div>
@@ -3432,21 +3442,18 @@
     main.querySelector("#cal-prev").onclick = () => {
       calendarMonth--;
       if (calendarMonth < 0) { calendarMonth = 11; calendarYear--; }
-      renderCalendarView();
+      renderCalendarView(true);
     };
     main.querySelector("#cal-next").onclick = () => {
       calendarMonth++;
       if (calendarMonth > 11) { calendarMonth = 0; calendarYear++; }
-      renderCalendarView();
+      renderCalendarView(true);
     };
-    const todayBtn = main.querySelector("#cal-today");
-    if (todayBtn) {
-      todayBtn.onclick = () => {
-        calendarYear = todayYear;
-        calendarMonth = todayMonth;
-        renderCalendarView();
-      };
-    }
+    main.querySelector("#cal-today").onclick = () => {
+      calendarYear = todayYear;
+      calendarMonth = todayMonth;
+      renderCalendarView(true);
+    };
 
     main.querySelectorAll(".cal-day[data-day]").forEach(el => {
       el.onclick = () => {
@@ -3457,6 +3464,7 @@
       };
     });
 
+    if (changeMonth) return;
     if (selectedCalendarDay) renderCalendarDetail(selectedCalendarDay);
 
     main.querySelector("#btn-export").onclick = exportProgress;

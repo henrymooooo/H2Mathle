@@ -814,7 +814,7 @@
       state.addsub.showParallelogram = true;
       state.addsub.showDiff = false;
       renderAll();
-      el.canvas.scrollIntoView({ behavior: "smooth", block: "center" });
+      L.scrollToCanvas(el.canvas);
     };
 
     el.njcCheck.onclick = () => {

@@ -932,7 +932,7 @@
       state.inverse.cLine = 1;
       state.inverse.showInverse = true;
       renderAll();
-      el.canvas.scrollIntoView({ behavior: "smooth", block: "center" });
+      L.scrollToCanvas(el.canvas);
     };
 
     el.cjcCheck.onclick = () => {
