@@ -794,7 +794,7 @@
       state.derived.base = "acjc";
       state.derived.k = 1.0;
       renderAll();
-      el.canvas.scrollIntoView({ behavior: "smooth", block: "center" });
+      L.scrollToCanvas(el.canvas);
     };
 
     el.acjcCheck.onclick = () => {

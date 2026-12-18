@@ -270,6 +270,11 @@
     return [a[0] / l, a[1] / l, a[2] / l];
   }
 
+  function scrollToCanvas(canvas) {
+    const reduced = root.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    canvas.scrollIntoView({ behavior: reduced ? "instant" : "smooth", block: "center" });
+  }
+
   function fitCanvas(canvas) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return null;
@@ -404,6 +409,7 @@
     vCross,
     vLen,
     vNorm,
+    scrollToCanvas,
     fitCanvas,
     drawArrowHead,
     drawLabelPill,
