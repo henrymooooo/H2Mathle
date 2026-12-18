@@ -6468,7 +6468,7 @@
         }
         if (open) {
           syncFeedbackContext();
-          if (feedbackStatus) feedbackStatus.textContent = "";
+          if (feedbackStatus && !feedbackSubmit?.disabled) feedbackStatus.textContent = "";
           if (feedbackMsg) feedbackMsg.focus();
         }
       };
@@ -6476,6 +6476,7 @@
       if (feedbackCancel) feedbackCancel.onclick = () => setFeedbackOpen(false);
       feedbackForm.onsubmit = async (e) => {
         e.preventDefault();
+        if (feedbackSubmit?.disabled) return;
         const honey = feedbackForm.querySelector('input[name="_honey"]');
         if (honey && honey.value) return;
         const msg = (feedbackMsg ? feedbackMsg.value : "").trim();
@@ -6493,14 +6494,15 @@
           feedbackStatus.style.color = "var(--muted)";
           feedbackStatus.textContent = "";
         }
+        const slowSend = setTimeout(() => {
+          if (feedbackStatus) feedbackStatus.textContent = "Still sending. You can keep practising on this page.";
+        }, 3000);
         try {
           const res = await fetch(FORMSUBMIT_ENDPOINT, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "Accept": "application/json"
-            },
-            body: JSON.stringify({
+            headers: { Accept: "application/json" },
+            // Standard form encoding avoids a cross-origin preflight.
+            body: new URLSearchParams({
               _subject: `[H2 Mathle] ${feedbackType}${ctx.qId ? ` (${ctx.qId})` : ""}`,
               _template: "table",
               type: feedbackType,
@@ -6513,7 +6515,7 @@
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           trackEvent({ type: "feedback" });
-          if (feedbackMsg) feedbackMsg.value = "";
+          if (feedbackMsg?.value.trim() === msg) feedbackMsg.value = "";
           if (feedbackStatus) {
             feedbackStatus.style.color = "var(--ok)";
             feedbackStatus.textContent = "Sent. Thanks for the feedback.";
@@ -6524,6 +6526,7 @@
             feedbackStatus.textContent = "Could not send right now. Please try again.";
           }
         } finally {
+          clearTimeout(slowSend);
           if (feedbackSubmit) {
             feedbackSubmit.disabled = false;
             feedbackSubmit.textContent = "Send";
