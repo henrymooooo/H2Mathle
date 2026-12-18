@@ -155,61 +155,34 @@ test("worker /health, origin/validation checks, daily solve rank, admin auth, an
   assert.equal(removedRoute.status, 404);
 });
 
+function createSyncMockDb() {
+  const { DatabaseSync } = require("node:sqlite");
+  const sql = new DatabaseSync(":memory:");
+  return {
+    sql,
+    prepare(query) {
+      return { bind: (...args) => ({ query, args }) };
+    },
+    async batch(statements) {
+      sql.exec("BEGIN");
+      try {
+        const results = statements.map(({ query, args }) => {
+          const stmt = sql.prepare(query);
+          if (query.startsWith("SELECT")) return { results: stmt.all(...args) };
+          return { meta: stmt.run(...args), results: [] };
+        });
+        sql.exec("COMMIT");
+        return results;
+      } catch (e) {
+        sql.exec("ROLLBACK");
+        throw e;
+      }
+    }
+  };
+}
+
 test("worker /v1/sync auth, cors, optimistic versioning, validation, and auto-table creation", async () => {
   const { default: worker } = await import("../worker/worker.js");
-
-  function createSyncMockDb({ missingTableInitially = false } = {}) {
-    let tableExists = !missingTableInitially;
-    let row = null;
-    let createdCount = 0;
-
-    return {
-      get createdCount() {
-        return createdCount;
-      },
-      prepare(sql) {
-        return {
-          bind(...args) {
-            return { sql, args };
-          }
-        };
-      },
-      async batch(stmts) {
-        const results = [];
-        for (const s of stmts) {
-          if (s.sql.startsWith("CREATE TABLE IF NOT EXISTS owner_sync")) {
-            tableExists = true;
-            createdCount++;
-            results.push({ results: [], meta: { changes: 0 } });
-            continue;
-          }
-          if (!tableExists) {
-            throw new Error("no such table: owner_sync");
-          }
-          if (s.sql.startsWith("SELECT version, payload, updated_at FROM owner_sync")) {
-            results.push({ results: row ? [{ ...row }] : [] });
-          } else if (s.sql.startsWith("INSERT OR IGNORE INTO owner_sync")) {
-            if (!row) {
-              row = { version: 1, payload: s.args[0], updated_at: s.args[1] };
-              results.push({ results: [], meta: { changes: 1 } });
-            } else {
-              results.push({ results: [], meta: { changes: 0 } });
-            }
-          } else if (s.sql.startsWith("UPDATE owner_sync SET version = version + 1")) {
-            if (row && row.version === s.args[2]) {
-              row = { version: row.version + 1, payload: s.args[0], updated_at: s.args[1] };
-              results.push({ results: [], meta: { changes: 1 } });
-            } else {
-              results.push({ results: [], meta: { changes: 0 } });
-            }
-          } else {
-            results.push({ results: [] });
-          }
-        }
-        return results;
-      }
-    };
-  }
 
   const optAllowed = await worker.fetch(
     new Request("https://api.h2mathle.com/v1/sync", {
@@ -278,7 +251,7 @@ test("worker /v1/sync auth, cors, optimistic versioning, validation, and auto-ta
   );
   assert.equal(adminRejectedWithSyncToken.status, 401);
 
-  const db = createSyncMockDb({ missingTableInitially: true });
+  const db = createSyncMockDb();
   const env = makeEnv({ SYNC_TOKEN: "dedicated-sync-secret", DB: db });
 
   // First GET auto-creates owner_sync table and retries.
@@ -290,7 +263,7 @@ test("worker /v1/sync auth, cors, optimistic versioning, validation, and auto-ta
     env
   );
   assert.equal(emptyGet.status, 200);
-  assert.equal(db.createdCount, 1);
+  assert.equal(db.sql.prepare("SELECT COUNT(*) AS n FROM owner_records").get().n, 1);
   assert.deepEqual(await emptyGet.json(), { ok: true, version: 0, updatedAt: 0, state: null });
 
   const badPut = await worker.fetch(
@@ -419,4 +392,37 @@ test("daily visitor IDs distinguish browsers sharing an IP and user agent", asyn
   }
   assert.equal(hashes[0], hashes[1]);
   assert.notEqual(hashes[0], hashes[2]);
+});
+
+test("incremental D1 migration retains legacy data, rejects stale changes and exceeds 512 KiB across records", async () => {
+  const { default: worker } = await import("../worker/worker.js");
+  const db = createSyncMockDb();
+  const env = makeEnv({ DB: db });
+  const old = JSON.stringify({ days: {}, notes: { Q1: { text: "keep" } }, bookmarks: { Q2: { savedAt: 1 } } });
+  db.sql.exec("CREATE TABLE owner_sync(id INTEGER PRIMARY KEY, version INTEGER, payload TEXT, updated_at INTEGER)");
+  db.sql.prepare("INSERT INTO owner_sync VALUES (1,7,?,123)").run(old);
+  const request = (cursor, changes) => worker.fetch(new Request(
+    "https://api.h2mathle.com/v1/sync" + (cursor === null ? "" : "?since=" + cursor), {
+      method: changes ? "PUT" : "GET",
+      headers: { Authorization: "Bearer test-admin-token" },
+      body: changes ? JSON.stringify({ baseVersion: cursor, changes }) : undefined
+    }), env);
+  const migrated = await (await request(0)).json();
+  assert.equal(migrated.version, 7);
+  assert.deepEqual(migrated.changes, [["bookmarks", "Q2", { savedAt: 1 }], ["notes", "Q1", { text: "keep" }]]);
+  assert.deepEqual((await (await request(7)).json()).changes, []);
+  assert.equal((await request(7, [["notes", "__proto__", {}]])).status, 400);
+  assert.equal((await request(7, [["bookmarks", "Q2", null]])).status, 200);
+  assert.equal((await request(7, [["notes", "Q1", null]])).status, 409);
+  assert.deepEqual((await (await request(7)).json()).changes, [["bookmarks", "Q2", null]]);
+  for (const v of [8, 9]) {
+    const rows = Array.from({ length: 300 }, (_, i) => ["notes", "Q_" + v + "_" + i, { text: "x".repeat(1024) }]);
+    assert.equal((await request(v, rows)).status, 200);
+  }
+  const full = await (await request(null)).json();
+  assert.equal(Object.keys(full.state.notes).length, 601);
+  assert.equal(full.state.notes.Q1.text, "keep");
+  assert.deepEqual(full.state.bookmarks, {});
+  assert.equal(db.sql.prepare("SELECT payload FROM owner_sync").get().payload, old);
+  assert.equal((await (await request(9)).json()).changes.length, 300);
 });

@@ -53,3 +53,12 @@ CREATE TABLE IF NOT EXISTS owner_sync (
   payload TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS owner_records (
+  section TEXT NOT NULL,
+  id TEXT NOT NULL,
+  value TEXT,
+  version INTEGER NOT NULL,
+  PRIMARY KEY (section, id)
+);
+CREATE INDEX IF NOT EXISTS owner_changes ON owner_records(version);

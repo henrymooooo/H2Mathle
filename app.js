@@ -437,8 +437,8 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        savedSnapshot = raw;
-        if (parsed && typeof parsed === "object") {
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          savedSnapshot = raw;
           if (!parsed.days || typeof parsed.days !== "object") parsed.days = {};
           if (!parsed.notes || typeof parsed.notes !== "object") parsed.notes = {};
           if (!parsed.practiceSolved || typeof parsed.practiceSolved !== "object") parsed.practiceSolved = {};
@@ -452,7 +452,131 @@
     return { days: {}, notes: {}, practiceSolved: {}, bookmarks: {} };
   }
 
+  let db;
+  let dbVersion = 0;
+  let saving = Promise.resolve();
+  let cloud = null;
+  let legacyServer = false;
+  let channel;
+
+  function transactionDone(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error("Stale progress"));
+    });
+  }
+
+  async function readProgress() {
+    const tx = db.transaction("progress");
+    const store = tx.objectStore("progress");
+    const current = store.get("state");
+    const version = store.get("version");
+    const baseline = store.get("cloud");
+    await transactionDone(tx);
+    if (!current.result?.days || !Number.isSafeInteger(version.result)) throw new Error("Missing stored progress");
+    return { state: current.result, version: version.result, cloud: baseline.result };
+  }
+
+  async function openProgress() {
+    if (!window.indexedDB) return;
+    const request = indexedDB.open("h2mathle", 1);
+    request.onupgradeneeded = () => {
+      // Keep the original localStorage backup. Never seed an empty DB over unreadable data.
+      if (localStorage.getItem(STORAGE_KEY) !== savedSnapshot) {
+        request.transaction.abort();
+        return;
+      }
+      const store = request.result.createObjectStore("progress");
+      store.add(state, "state");
+      store.add(1, "version");
+    };
+    db = await new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => storageWarning("Close other H2 Mathle tabs to finish opening progress.");
+    });
+    const current = await readProgress();
+    if (current.version === 1 && JSON.stringify(current.state) !== JSON.stringify(state)) {
+      throw new Error("Stored progress differs from original backup");
+    }
+    state = current.state;
+    dbVersion = current.version;
+    cloud = current.cloud;
+    if (cloud && loadSyncMeta()?.token && changedRecords(cloud.state, sanitizeBackupState(state)).length) {
+      const meta = loadSyncMeta();
+      meta.dirty = true;
+      saveSyncMeta(meta);
+    }
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel("h2mathle-progress");
+      channel.onmessage = reloadProgress;
+    }
+  }
+
+  async function reloadProgress() {
+    if (!db) return;
+    try {
+      await saving;
+      const before = dbVersion;
+      const edits = revision;
+      const current = await readProgress();
+      if (before !== dbVersion || edits !== revision || current.version === before) return;
+      if (unsaved || pendingAnswer || isEditableTarget(document.activeElement)) {
+        storageWarning("Another tab saved progress. Back up any edits here before reloading.");
+        return;
+      }
+      state = current.state;
+      dbVersion = current.version;
+      cloud = current.cloud;
+      revision++;
+      if (syncBanksReady) {
+        updateMetaBar();
+        if (currentTab !== "random") renderCurrent();
+      }
+    } catch (_) {
+      storageWarning("Could not refresh progress. Back up any edits before reloading.");
+    }
+  }
+
   function saveState(markSyncDirty = true, next = state) {
+    if (db) {
+      const replace = next !== state;
+      if (markSyncDirty) revision++;
+      const edit = revision;
+      pendingAnswer = false;
+      const write = async () => {
+        try {
+          const tx = db.transaction("progress", "readwrite");
+          const store = tx.objectStore("progress");
+          const version = store.get("version");
+          version.onsuccess = () => {
+            if (version.result !== dbVersion || (replace && revision !== edit)) {
+              tx.abort();
+              return;
+            }
+            store.put(next, "state");
+            store.put(dbVersion + 1, "version");
+          };
+          await transactionDone(tx);
+          dbVersion++;
+          if (replace) state = next;
+          unsaved = false;
+          storageWarning("");
+          if (markSyncDirty) noteLocalStateChange();
+          channel?.postMessage(dbVersion);
+          return true;
+        } catch (error) {
+          unsaved = true;
+          renderOwnerSyncBar();
+          storageWarning(error.message === "Stale progress"
+            ? "Another edit changed progress. Back up this tab before reloading."
+            : "Could not save progress. Download a backup before closing this tab.");
+          return false;
+        }
+      };
+      saving = saving.then(write);
+      return saving;
+    }
     try {
       if (localStorage.getItem(STORAGE_KEY) !== savedSnapshot) {
         unsaved = true;
@@ -483,6 +607,13 @@
   let state = loadState();
 
   window.addEventListener("storage", event => {
+    if (db) {
+      if (event.key === STORAGE_KEY && event.newValue !== savedSnapshot) {
+        unsaved = true;
+        storageWarning("An older tab changed the original backup. Export both copies before restoring progress.");
+      }
+      return;
+    }
     if (event.key !== STORAGE_KEY && event.key !== null) return;
     if (event.newValue === savedSnapshot) return;
     if (unsaved || pendingAnswer || !event.newValue || isEditableTarget(document.activeElement)) {
@@ -2358,7 +2489,7 @@
     const today = getStudyDayKey();
     let done = 0;
     if (today >= LAUNCH_DAY_KEY) {
-      const rec = getDayRecord(today);
+      const rec = state.days[today] || {};
       ["pure", "stats"].forEach(cat => {
         if (rec[cat]?.questionId) {
           const q = window.H2_QUESTIONS.find(x => x.id === rec[cat].questionId);
@@ -3019,7 +3150,8 @@
         noteData.flaggedAt = latest.flaggedAt;
         noteData.flagEdits = latest.flagEdits;
         state.notes[q.id] = noteData;
-        ind.textContent = saveState() ? "Saved" : "Not saved";
+        ind.textContent = "Saving…";
+        Promise.resolve(saveState()).then(ok => { ind.textContent = ok ? "Saved" : "Not saved"; });
       };
 
       const renderNoteEntries = () => {
@@ -3335,7 +3467,7 @@
       if (!f) return;
       const statusEl = main.querySelector("#backup-status");
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         try {
           const sanitized = sanitizeBackupState(JSON.parse(reader.result));
           if (!sanitized) {
@@ -3356,7 +3488,7 @@
             }
             return;
           }
-          if (!saveState(true, sanitized)) {
+          if (!await saveState(true, sanitized)) {
             statusEl.textContent = "Could not store the backup. Current progress is unchanged.";
             return;
           }
@@ -3800,15 +3932,15 @@
     statusEl.textContent = label;
   }
 
-  function applySyncedState(nextState) {
-    const cleanNext = sanitizeBackupState(nextState) || { days: {}, notes: {}, practiceSolved: {} };
+  async function applySyncedState(nextState) {
+    const cleanNext = sanitizeBackupState(JSON.parse(JSON.stringify(nextState)));
     if (JSON.stringify(state) === JSON.stringify(cleanNext)) return true;
     // Replacing state detaches the current editor's event handlers from its record.
     if (isEditableTarget(document.activeElement)) {
       document.activeElement.addEventListener("blur", () => syncPull({ force: true }), { once: true });
       return false;
     }
-    if (!saveState(false, cleanNext)) throw new Error("Could not save synced progress");
+    if (!await saveState(false, cleanNext)) throw new Error("Could not save synced progress");
     updateMetaBar();
     if (document.getElementById("main-content")) renderCurrent();
     return true;
@@ -3816,32 +3948,116 @@
 
   function canSyncSnapshot(meta) {
     try {
-      return !unsaved && localStorage.getItem(STORAGE_KEY) === savedSnapshot &&
+      return !unsaved && (db || localStorage.getItem(STORAGE_KEY) === savedSnapshot) &&
         loadSyncMeta()?.token === meta.token;
     } catch (_) {
       return false;
     }
   }
 
+  const syncSections = ["days", "notes", "practiceSolved", "bookmarks"];
+
+  function changedRecords(previous, current) {
+    const changes = [];
+    for (const section of syncSections) {
+      const before = previous[section];
+      const after = current[section];
+      for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        if (JSON.stringify(before[id]) !== JSON.stringify(after[id])) {
+          changes.push([section, id, after[id] ?? null]);
+        }
+      }
+    }
+    return changes;
+  }
+
+  function patchRecords(previous, changes) {
+    const next = Object.fromEntries(syncSections.map(section => [section, { ...previous?.[section] }]));
+    for (const [section, id, value] of changes) {
+      if (!syncSections.includes(section) || typeof id !== "string" || id === "__proto__" ||
+          (value !== null && (!value || typeof value !== "object" || Array.isArray(value)))) {
+        throw new Error("Invalid sync record");
+      }
+      if (value === null) delete next[section][id];
+      else next[section][id] = value;
+    }
+    return next;
+  }
+
+  function reconcile(local, remote, base) {
+    const merged = mergeSyncState(local, remote);
+    if (!base) return merged;
+    // Only concurrent edits to the same record need the progress-aware merge.
+    for (const section of syncSections) {
+      for (const id of Object.keys(merged[section])) {
+        const old = JSON.stringify(base[section][id]);
+        let source;
+        if (JSON.stringify(local[section][id]) === old) source = remote;
+        else if (JSON.stringify(remote[section][id]) === old) source = local;
+        else continue;
+        if (Object.hasOwn(source[section], id)) merged[section][id] = source[section][id];
+        else delete merged[section][id];
+      }
+    }
+    return merged;
+  }
+
+  async function rememberCloud(version, snapshot) {
+    const baseline = { version, state: snapshot };
+    if (db) {
+      const tx = db.transaction("progress", "readwrite");
+      tx.objectStore("progress").put(baseline, "cloud");
+      await transactionDone(tx);
+    }
+    cloud = baseline;
+  }
+
+  function uploadBatch(changes) {
+    let bytes = 0;
+    const rows = [];
+    const encoder = new TextEncoder();
+    for (const row of changes) {
+      const size = encoder.encode(JSON.stringify(row)).length + 1;
+      if (rows.length && bytes + size > 400000) break;
+      rows.push(row);
+      bytes += size;
+    }
+    return rows;
+  }
+
   async function syncPush({ keepalive = false, retries = 2 } = {}) {
     const meta = loadSyncMeta();
     if (!meta || !meta.token || isLocalAnalyticsHost() || syncRuntimeStatus === "auth_error") return;
+    if (db) await saving;
     if (syncInFlight || !canSyncSnapshot(meta)) return;
+    if ((db && !cloud && !legacyServer) || (cloud && cloud.version !== meta.version)) {
+      return syncPull({ force: true });
+    }
     const sentRevision = revision;
     if (syncDebounceTimer) {
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
     }
 
-    const cleanState = sanitizeBackupState(state) || { days: {}, notes: {}, practiceSolved: {} };
-    const body = JSON.stringify({ baseVersion: meta.version || 0, state: cleanState });
+    const cleanState = sanitizeBackupState(JSON.parse(JSON.stringify(state)));
+    const changes = cloud && changedRecords(cloud.state, cleanState);
+    if (changes && !changes.length) {
+      meta.dirty = false;
+      saveSyncMeta(meta);
+      syncRuntimeStatus = "synced";
+      renderOwnerSyncBar();
+      return;
+    }
+    const batch = changes && uploadBatch(changes);
+    const body = JSON.stringify(batch ? { baseVersion: meta.version, changes: batch }
+      : { baseVersion: meta.version, state: cleanState });
 
     syncInFlight = true;
     syncRuntimeStatus = "syncing";
     renderOwnerSyncBar();
 
     try {
-      const res = await fetch(SYNC_ENDPOINT, {
+      const res = await fetch(batch ? SYNC_ENDPOINT + "?since=" + meta.version : SYNC_ENDPOINT, {
         method: "PUT",
         mode: "cors",
         keepalive: Boolean(keepalive && body.length <= 60000),
@@ -3858,7 +4074,13 @@
       if (res.status === 409) {
         const data = await res.json().catch(() => ({}));
         if (!canSyncSnapshot(meta)) return;
-        if (data.state && !applySyncedState(mergeSyncState(state, data.state))) return;
+        if (Array.isArray(data.changes)) {
+          if (!retries) throw new Error("Sync conflict");
+          syncInFlight = false;
+          await syncPull({ force: true, retries: retries - 1 });
+          return;
+        }
+        if (data.state && !await applySyncedState(mergeSyncState(state, data.state))) return;
         meta.version = Number.isInteger(data.version) && data.version >= 0 ? data.version : 0;
         meta.dirty = true;
         saveSyncMeta(meta);
@@ -3875,7 +4097,9 @@
       if (!canSyncSnapshot(meta)) return;
       meta.version = Number.isInteger(data.version) && data.version >= 0 ? data.version : (meta.version + 1);
       meta.updatedAt = typeof data.updatedAt === "number" ? data.updatedAt : Date.now();
-      meta.dirty = revision !== sentRevision;
+      if (batch) await rememberCloud(meta.version, patchRecords(cloud.state, batch));
+      if (!canSyncSnapshot(meta)) return;
+      meta.dirty = revision !== sentRevision || Boolean(batch && batch.length < changes.length);
       saveSyncMeta(meta);
       syncRuntimeStatus = meta.dirty ? "idle" : "synced";
       if (meta.dirty) {
@@ -3893,13 +4117,14 @@
     }
   }
 
-  async function syncPull({ force = false } = {}) {
+  async function syncPull({ force = false, retries = 2 } = {}) {
+    if (db) await saving;
     const meta = loadSyncMeta();
     if (!meta || !meta.token || isLocalAnalyticsHost() || syncInFlight || syncRuntimeStatus === "auth_error") return;
     if (!force && Date.now() - lastPullAt < 5000) return;
 
     if (pendingAnswer) {
-      if (!saveState()) return;
+      if (!await saveState()) return;
       meta.dirty = true;
     }
     if (!canSyncSnapshot(meta)) return;
@@ -3911,7 +4136,8 @@
 
     let nextAction = null;
     try {
-      const res = await fetch(SYNC_ENDPOINT, {
+      const base = cloud?.version === meta.version ? cloud : null;
+      const res = await fetch(SYNC_ENDPOINT + "?since=" + (base?.version || 0), {
         method: "GET",
         mode: "cors",
         headers: { Authorization: "Bearer " + meta.token }
@@ -3927,61 +4153,41 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (!canSyncSnapshot(meta)) return;
-      if (pendingAnswer && !saveState()) return;
+      if (pendingAnswer && !await saveState()) return;
       if (revision !== startRevision) meta.dirty = true;
       const serverVersion = Number.isInteger(data.version) && data.version >= 0 ? data.version : 0;
       const serverUpdatedAt = typeof data.updatedAt === "number" ? data.updatedAt : 0;
 
-      if (serverVersion === 0 || !data.state) {
-        if (meta.dirty || hasMeaningfulLocalState(state)) {
-          meta.version = 0;
-          meta.dirty = true;
-          saveSyncMeta(meta);
-          nextAction = "push";
-        } else {
-          meta.version = 0;
-          meta.dirty = false;
-          meta.updatedAt = serverUpdatedAt;
-          saveSyncMeta(meta);
-          syncRuntimeStatus = "synced";
-        }
-      } else {
-        const remoteSanitized = sanitizeBackupState(data.state) || { days: {}, notes: {}, practiceSolved: {} };
-        // Older Worker builds omitted bookmarks even after accepting a successful upload.
-        if (serverVersion > meta.version && !data.state.bookmarks && Object.keys(state.bookmarks || {}).length) meta.dirty = true;
-        if (serverVersion > meta.version && !meta.dirty && (meta.version > 0 || !hasMeaningfulLocalState(state))) {
-          meta.version = serverVersion;
-          meta.updatedAt = serverUpdatedAt;
-          meta.dirty = false;
-          if (!applySyncedState(remoteSanitized)) return;
-          saveSyncMeta(meta);
-          syncRuntimeStatus = "synced";
-        } else if (serverVersion > meta.version) {
-          const merged = mergeSyncState(state, remoteSanitized);
-          const needsPush = JSON.stringify(merged) !== JSON.stringify(remoteSanitized);
-          meta.version = serverVersion;
-          meta.updatedAt = serverUpdatedAt;
-          meta.dirty = needsPush;
-          if (!applySyncedState(merged)) return;
-          saveSyncMeta(meta);
-          if (needsPush) nextAction = "push";
-          else syncRuntimeStatus = "synced";
-        } else if (serverVersion < meta.version) {
-          const merged = mergeSyncState(state, remoteSanitized);
-          meta.version = serverVersion;
-          meta.updatedAt = serverUpdatedAt;
-          meta.dirty = true;
-          if (!applySyncedState(merged)) return;
-          saveSyncMeta(meta);
-          nextAction = "push";
-        } else if (meta.dirty) {
-          nextAction = "push";
-        } else {
-          meta.updatedAt = serverUpdatedAt || meta.updatedAt || 0;
-          saveSyncMeta(meta);
-          syncRuntimeStatus = "synced";
-        }
+      const incremental = Array.isArray(data.changes);
+      if (!Number.isSafeInteger(data.version) || data.version < 0 || (!incremental && serverVersion && !data.state)) {
+        throw new Error("Invalid sync response");
       }
+      const previous = serverVersion >= meta.version ? base?.state : null;
+      const remote = sanitizeBackupState(incremental ? patchRecords(previous, data.changes) : data.state || { days: {} });
+      if (!remote) throw new Error("Invalid cloud progress");
+      const local = sanitizeBackupState(state);
+      if (!serverVersion) {
+        meta.dirty = meta.dirty || hasMeaningfulLocalState(state);
+      } else if (serverVersion !== meta.version || (incremental && !base)) {
+        const preserve = meta.dirty || serverVersion < meta.version ||
+          (incremental && !base && hasMeaningfulLocalState(local)) ||
+          (!meta.version && hasMeaningfulLocalState(state)) ||
+          (!incremental && !data.state.bookmarks && Object.keys(local.bookmarks).length);
+        const next = preserve ? reconcile(local, remote, previous) : remote;
+        meta.dirty = changedRecords(remote, next).length > 0;
+        if (!await applySyncedState(next)) return;
+      }
+      if (incremental) {
+        if (!base || serverVersion !== base.version) await rememberCloud(serverVersion, remote);
+      } else cloud = null;
+      legacyServer = !incremental;
+      meta.version = serverVersion;
+      meta.updatedAt = serverUpdatedAt;
+      if (revision !== startRevision) meta.dirty = true;
+      if (!canSyncSnapshot(meta)) return;
+      saveSyncMeta(meta);
+      if (meta.dirty) nextAction = "push";
+      else syncRuntimeStatus = "synced";
     } catch (_) {
       syncRuntimeStatus = (typeof navigator !== "undefined" && navigator.onLine === false) ? "offline" : "error";
     } finally {
@@ -3991,7 +4197,7 @@
     }
 
     if (nextAction === "push") {
-      await syncPush();
+      await syncPush({ retries });
     }
   }
 
@@ -4015,6 +4221,8 @@
       clearTimeout(syncDebounceTimer);
       syncDebounceTimer = null;
     }
+    cloud = null;
+    legacyServer = false;
     saveSyncMeta({ token: clean, version: 0, dirty: false, updatedAt: 0 });
     syncRuntimeStatus = "idle";
     renderOwnerSyncBar();
@@ -4028,6 +4236,8 @@
       syncDebounceTimer = null;
     }
     clearSyncMeta();
+    cloud = null;
+    if (db) db.transaction("progress", "readwrite").objectStore("progress").delete("cloud");
     syncRuntimeStatus = "idle";
     const bar = typeof document !== "undefined" && document.getElementById("owner-sync-bar");
     if (bar) bar.remove();
@@ -6144,6 +6354,13 @@
   };
 
   window.addEventListener("DOMContentLoaded", async () => {
+    try {
+      await openProgress();
+    } catch (error) {
+      console.error("Could not open progress", error);
+      storageWarning("Could not open saved progress. Your original backup is intact. Close other tabs and reload.");
+      return;
+    }
     consumeSyncHash();
     updateCountdown();
     setInterval(updateCountdown, 1000);
@@ -6322,6 +6539,7 @@
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") refreshStudyDay();
+        if (document.visibilityState === "hidden" && pendingAnswer) saveState();
         if (document.visibilityState === "hidden" && currentTab === "random" && randomQuestion) {
           syncBookmarkProgress(randomQuestion.id, randomState);
         }
@@ -6335,13 +6553,15 @@
         }
       });
     }
-    window.addEventListener("focus", () => {
+    window.addEventListener("focus", async () => {
+      await reloadProgress();
       const meta = loadSyncMeta();
       if (!meta?.token) return;
       if (meta.dirty) syncPush();
       else syncPull();
     });
     window.addEventListener("pagehide", () => {
+      if (pendingAnswer) saveState();
       if (currentTab === "random" && randomQuestion) syncBookmarkProgress(randomQuestion.id, randomState);
       const meta = loadSyncMeta();
       if (meta?.token && meta.dirty) syncPush({ keepalive: true });

@@ -1,6 +1,6 @@
 importScripts("./banks/manifest.js");
 
-const CACHE_NAME = "h2-daily-math-v23";
+const CACHE_NAME = "h2-daily-math-v24";
 const CORE_ASSETS = [
   "./",
   "./index.html",
