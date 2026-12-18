@@ -2690,10 +2690,22 @@
 
     const revealBtn = document.createElement("button");
     revealBtn.className = "btn btn-ghost";
-    revealBtn.textContent = pState.revealed ? "Hide Solution" : "Reveal Solution";
 
     ctrl.append(submitBtn, keyBtn, revealBtn);
     zone.appendChild(ctrl);
+
+    function disclosure(button) {
+      const panel = document.createElement("div");
+      panel.className = "part-disclosure";
+      const content = document.createElement("div");
+      panel.appendChild(content);
+      zone.appendChild(panel);
+      function setOpen(open) {
+        button.setAttribute("aria-expanded", String(open));
+        panel.inert = !open;
+      }
+      return { content, setOpen };
+    }
 
     const keypad = document.createElement("div");
     keypad.className = "keypad";
@@ -2731,8 +2743,10 @@
       };
       keypad.appendChild(kb);
     });
-    keyBtn.onclick = () => keypad.classList.toggle("open");
-    zone.appendChild(keypad);
+    const keys = disclosure(keyBtn);
+    keys.content.appendChild(keypad);
+    keys.setOpen(false);
+    keyBtn.onclick = () => keys.setOpen(keyBtn.getAttribute("aria-expanded") !== "true");
 
     submitBtn.onclick = () => {
       if (pState.status === "ok" || pState.attempts >= 5) return;
@@ -2822,7 +2836,7 @@
       if (!isRandom) saveState();
       else syncBookmarkProgress(record.questionId, record);
       if (qMeta && pState.revealed) trackQuestionProgress(qMeta.q, record, qMeta.mode, "reveal");
-      renderPartCard(pCard, part, idx, record, isRandom, qMeta);
+      syncSolution();
     };
 
     if (pState.feedback) {
@@ -2832,12 +2846,17 @@
       zone.appendChild(fb);
     }
 
-    if (pState.revealed) {
+    const solution = disclosure(revealBtn);
+    syncSolution();
+    function syncSolution() {
+      revealBtn.textContent = pState.revealed ? "Hide Solution" : "Reveal Solution";
+      solution.setOpen(pState.revealed);
+      if (!pState.revealed || solution.content.firstChild) return;
       const sol = document.createElement("div");
       sol.className = "solution-box";
       const diagHtml = renderDiagramBox(part.solutionSvg, part.solutionImg);
       sol.innerHTML = `${diagHtml}${renderMathText(part.solution)}`;
-      zone.appendChild(sol);
+      solution.content.appendChild(sol);
 
       if (pState.status !== "ok") {
         const ov = document.createElement("button");
@@ -2855,7 +2874,7 @@
           pCard.classList.add("pop-ok");
           updateMetaBar();
         };
-        zone.appendChild(ov);
+        solution.content.appendChild(ov);
       }
     }
   }
@@ -3352,7 +3371,7 @@
   }
 
   // -------------------- 8. CALENDAR VIEW --------------------
-  function renderCalendarView(changeMonth = false) {
+  function renderCalendarView(monthDirection = 0) {
     setPageTitle("Calendar");
     syncUrlQuestion(null);
     activeQuestionId = null;
@@ -3403,9 +3422,13 @@
       `;
     }
 
-    if (changeMonth) {
+    if (monthDirection) {
       main.querySelector(".cal-header h2").textContent = monthName;
-      main.querySelector(".cal-grid").innerHTML = gridHtml;
+      const grid = document.createElement("div");
+      grid.className = "cal-grid";
+      grid.style.setProperty("--month-offset", monthDirection * 8 + "px");
+      grid.innerHTML = gridHtml;
+      main.querySelector(".cal-grid").replaceWith(grid);
       const today = main.querySelector("#cal-today");
       if (isCurrentMonth && document.activeElement === today) main.querySelector("#cal-prev").focus();
       today.hidden = isCurrentMonth;
@@ -3442,17 +3465,17 @@
     main.querySelector("#cal-prev").onclick = () => {
       calendarMonth--;
       if (calendarMonth < 0) { calendarMonth = 11; calendarYear--; }
-      renderCalendarView(true);
+      renderCalendarView(-1);
     };
     main.querySelector("#cal-next").onclick = () => {
       calendarMonth++;
       if (calendarMonth > 11) { calendarMonth = 0; calendarYear++; }
-      renderCalendarView(true);
+      renderCalendarView(1);
     };
     main.querySelector("#cal-today").onclick = () => {
       calendarYear = todayYear;
       calendarMonth = todayMonth;
-      renderCalendarView(true);
+      renderCalendarView(todayYear < year || (todayYear === year && todayMonth < month) ? -1 : 1);
     };
 
     main.querySelectorAll(".cal-day[data-day]").forEach(el => {
@@ -3464,7 +3487,7 @@
       };
     });
 
-    if (changeMonth) return;
+    if (monthDirection) return;
     if (selectedCalendarDay) renderCalendarDetail(selectedCalendarDay);
 
     main.querySelector("#btn-export").onclick = exportProgress;
@@ -6006,6 +6029,7 @@
     refreshSnapshotPreview();
   }
 
+  const previousMastery = new Map();
   function renderPracticeMasteryView() {
     if (labsResizeObserver) {
       labsResizeObserver.disconnect();
@@ -6031,17 +6055,21 @@
     const overallPct = overall.total ? Math.round((overallSolved / overall.total) * 100) : 0;
     const remaining = Math.max(0, overall.total - overallSolved);
 
-    const renderBar = (bucket) => {
+    const renderBar = (bucket, key) => {
       const total = bucket.total || 0;
-      const dailyPct = total ? (bucket.daily / total) * 100 : 0;
-      const practicePct = total ? (bucket.practice / total) * 100 : 0;
+      const segment = source => {
+        const id = key + ":" + source;
+        const width = (total ? bucket[source] / total * 100 : 0).toFixed(2) + "%";
+        const from = previousMastery.get(id) ?? width;
+        previousMastery.set(id, width);
+        return `<span class="mastery-bar-seg is-${source}" style="--from:${from};--to:${width}"></span>`;
+      };
       const solved = bucket.daily + bucket.practice;
       const rem = Math.max(0, total - solved);
       const isComplete = total > 0 && solved >= total;
       return `
         <div class="mastery-bar${isComplete ? " is-complete" : ""}" role="progressbar" aria-valuenow="${solved}" aria-valuemin="0" aria-valuemax="${total}" title="${bucket.daily} Daily · ${bucket.practice} Practice · ${rem} Remaining">
-          <span class="mastery-bar-seg is-daily" style="width:${dailyPct.toFixed(2)}%"></span>
-          <span class="mastery-bar-seg is-practice" style="width:${practicePct.toFixed(2)}%"></span>
+          ${segment("daily")}${segment("practice")}
         </div>
       `;
     };
@@ -6058,7 +6086,7 @@
         <span class="mastery-legend-item"><span class="mastery-swatch is-practice" aria-hidden="true"></span>Practice (${overall.practice})</span>
         <span class="mastery-legend-item"><span class="mastery-swatch is-remaining" aria-hidden="true"></span>Remaining (${remaining})</span>
       </div>
-      ${renderBar(overall)}
+      ${renderBar(overall, "overall")}
     `;
     wrap.appendChild(banner);
     wirePracticeSubSwitch(banner);
@@ -6089,7 +6117,7 @@
                 <span class="mastery-topic-count">${solved} / ${t.total} <em>(${pct}%)</em></span>
               </div>
             </div>
-            ${renderBar(t)}
+            ${renderBar(t, topic)}
           </div>
         `;
       }).join("");
@@ -6100,7 +6128,7 @@
             <h2 class="mastery-card-title">${title}</h2>
             <span class="mastery-card-subtotal">${catSolved} / ${catBucket.total} (${catPct}%)</span>
           </div>
-          ${renderBar(catBucket)}
+          ${renderBar(catBucket, title)}
         </div>
         <div class="mastery-topic-list">
           ${rowsHtml}

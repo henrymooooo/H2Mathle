@@ -14,7 +14,7 @@ The Calendar tab tracks daily completion (`0/2`), streaks, and monthly history u
 
 For typing answers, the app uses a WYSIWYG math input styled with Computer Modern (`KaTeX_Main` and `KaTeX_Math`), an inline SVG radical while typing, and full KaTeX rendering once you click away or submit. It supports keyboard shortcuts (`sqrt`, `pi`, `pm`, `theta`, `arctan`, `^`, `/`) and a math keypad with inverse trig buttons (`sin⁻¹`, `cos⁻¹`, `tan⁻¹`). The built-in offline grader checks exact forms, 3 s.f. (and accurate 4+ s.f.), decimal places, complex numbers, lists, tuples, algebraic expressions (including inverse and reciprocal trig), and antiderivatives (`+ c`), with a MathML fallback when offline.
 
-Hovering over the pin dot on any question part reveals a flag icon to bookmark that part. In the Study Log tab, an expandable Flagged Questions panel at the top lists your flagged questions with topic labels, sorting (`Date: Newest`, `Date: Oldest`, `Topic`, `School`), and quick unflagging. Opening a question from this panel starts Focus Mode, which greys out unflagged parts with their reference answers shown so the preamble and flagged parts stand out.
+Use the flag beside a question part to save it to your Study Log. On a touchscreen, the flag is always visible. With a mouse or keyboard, hover over the pin or tab to the flag to reveal it. In the Study Log tab, an expandable Flagged Questions panel at the top lists your flagged questions with topic labels, sorting (`Date: Newest`, `Date: Oldest`, `Topic`, `School`), and quick unflagging. Opening a question from this panel starts Focus Mode, which greys out unflagged parts with their reference answers shown so the preamble and flagged parts stand out.
 
 Below the flagged panel, the Study Log lets you keep multiple reflection entries per question, tag each entry to a specific part (`All`, `(a)`, `(b)`, and so on), and label errors (`GC Error`, `Algebra Slip`, `Conceptual Gap`, etc.). Notes support inline `$...$` and display `$$...$$` LaTeX with automatic `$` pairing, live preview while typing, and inline editing or deletion directly from the Study Log tab.
 
@@ -53,6 +53,8 @@ A few extra study tools stay hidden until you open them:
 ## Usage
 
 Open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (such as GitHub Pages, Cloudflare Pages, or Netlify) to enable Service Worker offline caching.
+
+The app follows your device's reduced motion setting. When it's on, drawers open without sliding, the calendar switches months in place, and the keypad and worked solutions expand or collapse immediately.
 
 ### Keyboard shortcuts
 
