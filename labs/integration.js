@@ -1275,6 +1275,15 @@
       }
     }
 
+    function syncAngle() {
+      const deg = Math.round((state.theta * 180) / Math.PI);
+      el.theta.value = String(state.theta);
+      el.thetaReadout.textContent = `θ = ${(state.theta / Math.PI).toFixed(2)}π (${deg}°)`;
+      el.presetBtns.forEach((b) => {
+        b.classList.toggle("active-pill", Math.abs(parseFloat(b.dataset.angle) - state.theta) < 0.04);
+      });
+    }
+
     function renderFormulaAndUI(m) {
       el.modeBtns.forEach((b) => b.classList.toggle("active", b.dataset.intMode === state.mode));
       el.customToggle.checked = state.customMode;
@@ -1282,12 +1291,7 @@
       el.customStrip.hidden = !state.customMode;
       el.randomize.style.display = state.customMode ? "none" : "";
 
-      const deg = Math.round((state.theta * 180) / Math.PI);
-      el.theta.value = String(state.theta);
-      el.thetaReadout.textContent = `θ = ${(state.theta / Math.PI).toFixed(2)}π (${deg}°)`;
-      el.presetBtns.forEach((b) => {
-        b.classList.toggle("active-pill", Math.abs(parseFloat(b.dataset.angle) - state.theta) < 0.04);
-      });
+      syncAngle();
 
       if (m.isCustom) {
         renderCustomFormulaAndUI(m);
@@ -1449,11 +1453,12 @@
       el.customB.value = c.b;
     }
 
+    let activeModel;
     function renderAll() {
-      const m = getActiveModel();
-      renderFormulaAndUI(m);
-      draw2D(m);
-      draw3D(m);
+      activeModel = getActiveModel();
+      renderFormulaAndUI(activeModel);
+      draw2D(activeModel);
+      draw3D(activeModel);
     }
 
     function renderPrelim() {
@@ -1570,10 +1575,12 @@
       let last = performance.now();
       const tick = (now) => {
         if (!state.playing) return;
+        if (!container.isConnected || state.mode === "area") { stopPlay(); return; }
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
         state.theta = Math.min(TAU, state.theta + dt * 2.2);
-        renderAll();
+        syncAngle();
+        draw3D(activeModel);
         if (state.theta >= TAU) { stopPlay(); return; }
         rafId = requestAnimationFrame(tick);
       };

@@ -5325,11 +5325,16 @@
         syncGridAndCursor();
       };
 
-      const resizeCanvas = () => {
+      let canvasDpr;
+      const resizeCanvas = (force = false) => {
         const rect = stage.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        const width = Math.max(1, Math.floor(rect.width * dpr));
+        const height = Math.max(1, Math.floor(rect.height * dpr));
+        if (!force && canvas.width === width && canvas.height === height && canvasDpr === dpr) return;
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        canvasDpr = dpr;
         redraw();
       };
 
@@ -5348,7 +5353,7 @@
           pinnedBox.innerHTML = "";
           pinnedBox.style.display = "none";
         }
-        requestAnimationFrame(resizeCanvas);
+        requestAnimationFrame(() => resizeCanvas(true));
       };
 
       const getPos = (e) => {
@@ -5586,7 +5591,7 @@
 
       modal.querySelector("#scratch-expand").onclick = () => {
         drawer.classList.toggle("expanded");
-        setTimeout(resizeCanvas, 210);
+        if (typeof ResizeObserver === "undefined") setTimeout(resizeCanvas, 380);
       };
 
       modal.querySelector("#scratch-close").onclick = closeScratchpadModal;
