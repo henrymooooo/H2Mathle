@@ -1222,7 +1222,7 @@ function browserSession(storage) {
   const source = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
   vm.runInContext(source.replace("  window.H2Grader = {", `
     window.session = {
-      saveState, loadBankScripts, getDailyQuestion, syncPush, hasMeaningfulLocalState,
+      saveState, loadBankScripts, getDailyQuestion, syncPush, hasMeaningfulLocalState, sheetTarget,
       get state() { return state; },
       rollover(render) {
         displayedDay = "2000-01-01";
@@ -1236,6 +1236,17 @@ function browserSession(storage) {
   tab.handlers = handlers;
   return tab;
 }
+
+test("tool sheets settle at the nearest height and follow a flick", () => {
+  const { sheetTarget } = browserSession().session;
+  assert.equal(sheetTarget(0.12, 0), 0);
+  assert.equal(sheetTarget(0.35, 0), 0.4);
+  assert.equal(sheetTarget(0.72, 0), 1);
+  assert.equal(sheetTarget(0.08, 0.7), 0.4);
+  assert.equal(sheetTarget(0.45, 0.7), 1);
+  assert.equal(sheetTarget(0.12, 1.5), 1);
+  assert.equal(sheetTarget(0.32, -0.7), 0);
+});
 
 test("failed bank download stops startup and an unavailable paper keeps its saved attempt", async () => {
   const tab = browserSession();

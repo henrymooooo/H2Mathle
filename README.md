@@ -54,6 +54,8 @@ A few extra study tools stay hidden until you open them:
 
 Open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (such as GitHub Pages, Cloudflare Pages, or Netlify) to enable Service Worker offline caching.
 
+On a phone, MF27, Calculator, Scratchpad and Ask open full screen. Tap the handle at the top to see the question above the tool. Tap again to return to full screen. You can also drag the handle or header to resize the tool, or swipe down to close it.
+
 The app follows your device's reduced motion setting. When it's on, drawers open without sliding, the calendar switches months in place, and the keypad and worked solutions expand or collapse immediately.
 
 ### Keyboard shortcuts

@@ -5028,24 +5028,168 @@
       modal.querySelector("#mf26-close").onclick = closeMF26Modal;
       modal.onclick = (e) => { if (e.target === modal) closeMF26Modal(); };
     }
-    if (window.innerWidth <= 980) {
-      closeGCModal();
-      closeScratchpadModal();
-      closeAskModal();
-    }
-    const wasOpen = modal.classList.contains("open");
-    modal.classList.add("open");
-    modal.setAttribute("aria-hidden", "false");
-    syncToolButtons();
+    const wasOpen = showTool(modal);
     if (!wasOpen) trackEvent({ type: "tool", tool: "mf27" });
   }
 
   function closeMF26Modal() {
-    const modal = document.getElementById("mf26-modal");
-    if (!modal) return;
-    modal.classList.remove("open");
-    modal.setAttribute("aria-hidden", "true");
+    hideTool(document.getElementById("mf26-modal"));
+  }
+
+  // Offset is a fraction of the viewport, velocity is in px/ms.
+  function sheetTarget(offset, velocity) {
+    if (velocity > 1.2 || (velocity > 0.5 && offset >= 0.4)) return 1;
+    if (velocity < -0.5) return 0;
+    if (offset >= 0.7) return 1;
+    return offset >= 0.2 || velocity > 0.5 ? 0.4 : 0;
+  }
+
+  function setPartial(modal, partial) {
+    modal.classList.toggle("partial", partial);
+    const handle = modal.querySelector(".sheet-handle");
+    handle.setAttribute("aria-expanded", String(!partial));
+    handle.setAttribute("aria-label", partial ? "Expand to full screen" : "Show question above tool");
+  }
+
+  function showTool(modal) {
+    if (modal.classList.contains("open")) return true;
+    const drawer = modal.querySelector(".mf26-drawer");
+    if (!drawer) return true;
+    if (!drawer.querySelector(".sheet-handle")) {
+      const handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = "sheet-handle";
+      handle.onclick = () => setPartial(modal, !modal.classList.contains("partial"));
+      drawer.prepend(handle);
+      drawer.querySelector('[id$="-close"]').setAttribute("aria-label", "Close " + drawer.getAttribute("aria-label"));
+    }
+    setPartial(modal, false);
+    const mobile = window.matchMedia("(max-width: 980px)").matches;
+    if (mobile) {
+      document.querySelectorAll(".mf26-modal.open").forEach(hideTool);
+      document.querySelector(".app-shell").style.transformOrigin = "50% " + (window.scrollY + window.innerHeight / 2) + "px";
+    }
+    modal.classList.add("open");
+    drawer.querySelector(".sheet-handle").tabIndex = 0;
+    modal.setAttribute("aria-hidden", "false");
     syncToolButtons();
+    if (mobile) drawer.querySelector(".sheet-handle").focus({ preventScroll: true });
+    return false;
+  }
+
+  function hideTool(modal) {
+    if (!modal || !modal.classList.contains("open")) return;
+    modal.classList.remove("open");
+    modal.querySelector(".sheet-handle").tabIndex = -1;
+    syncToolButtons();
+    if (modal.contains(document.activeElement)) {
+      document.getElementById("btn-" + modal.id.replace("-modal", "")).focus({ preventScroll: true });
+    }
+    modal.setAttribute("aria-hidden", "true");
+  }
+
+  function setupToolSheets() {
+    const dock = document.getElementById("tool-dock");
+    const workspace = dock.parentElement;
+    const shell = document.querySelector(".app-shell");
+    const mobile = window.matchMedia("(max-width: 980px)");
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const viewport = window.visualViewport;
+    let drag;
+
+    function fit() {
+      if (!mobile.matches || !viewport || viewport.scale !== 1) {
+        dock.style.height = dock.style.top = "";
+        return;
+      }
+      dock.style.height = viewport.height + "px";
+      dock.style.top = viewport.offsetTop + "px";
+    }
+    function layout() {
+      cancelDrag();
+      // Keep the fixed sheets outside the scaled question page.
+      (mobile.matches ? document.body : workspace).appendChild(dock);
+      if (mobile.matches) {
+        const open = dock.querySelectorAll(".open.mf26-modal");
+        for (let i = 1; i < open.length; i++) hideTool(open[i]);
+      }
+      fit();
+      syncToolButtons();
+    }
+    mobile.addEventListener("change", layout);
+    viewport?.addEventListener("resize", fit);
+    viewport?.addEventListener("scroll", fit);
+    layout();
+
+    dock.addEventListener("click", e => {
+      if (mobile.matches && e.target === dock) hideTool(dock.querySelector(".mf26-modal.open"));
+    });
+    dock.addEventListener("focusin", e => {
+      if (mobile.matches && e.target.matches("input, textarea, select")) {
+        setPartial(e.target.closest(".mf26-modal"), false);
+      }
+    });
+    dock.addEventListener("pointerdown", e => {
+      if (!mobile.matches || !e.isPrimary || e.button !== 0) return;
+      const header = e.target.closest(".sheet-handle, .mf26-head, .scratch-topbar");
+      if (!header || (e.target.closest("button") && !header.matches(".sheet-handle"))) return;
+      const modal = header.closest(".mf26-modal");
+      if (!modal.classList.contains("open")) showTool(modal);
+      header.setPointerCapture(e.pointerId);
+      const drawer = header.closest(".mf26-drawer");
+      drag = { modal, drawer, id: e.pointerId, start: e.clientY, last: e.clientY, time: e.timeStamp,
+        height: dock.clientHeight, origin: modal.getBoundingClientRect().top - dock.getBoundingClientRect().top,
+        velocity: 0, moving: false };
+    });
+    dock.addEventListener("pointermove", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      const dy = e.clientY - d.start;
+      if (!d.moving) {
+        if (Math.abs(dy) < 5) return;
+        d.moving = true;
+        if (d.drawer.contains(document.activeElement) && isEditableTarget(document.activeElement)) {
+          document.activeElement.blur();
+        }
+        // Capture above the handle so releasing a drag cannot also click it.
+        d.drawer.setPointerCapture(d.id);
+        dock.classList.add("dragging");
+        shell.classList.add("dragging");
+      }
+      const dt = e.timeStamp - d.time;
+      if (dt > 0) d.velocity = (e.clientY - d.last) / dt;
+      d.last = e.clientY;
+      d.time = e.timeStamp;
+      const y = Math.min(d.height, d.origin + dy);
+      const progress = 1 - Math.max(0, y / d.height);
+      d.modal.style.transform = "translateY(" + (y < 0 ? y * 0.15 : y) + "px)";
+      if (d.modal.id === "ask-modal") d.drawer.style.height = Math.max(0.6, progress) * 100 + "%";
+      dock.style.backgroundColor = "rgb(28 25 22 / " + (progress * 0.25) + ")";
+      if (!reduced.matches) shell.style.transform = "scale(" + (1 - progress * 0.03) + ")";
+    });
+    function cancelDrag() {
+      if (!drag) return;
+      drag.modal.style.transform = shell.style.transform = dock.style.backgroundColor = "";
+      drag.drawer.style.height = "";
+      dock.classList.remove("dragging");
+      shell.classList.remove("dragging");
+      drag = null;
+    }
+    dock.addEventListener("lostpointercapture", e => {
+      if (drag?.id === e.pointerId && !drag.drawer.hasPointerCapture(e.pointerId)) cancelDrag();
+    });
+    dock.addEventListener("pointercancel", e => {
+      if (drag?.id === e.pointerId) cancelDrag();
+    });
+    dock.addEventListener("pointerup", e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      cancelDrag();
+      if (!d.moving) return;
+      const target = sheetTarget((d.origin + e.clientY - d.start) / d.height, e.timeStamp - d.time > 80 ? 0 : d.velocity);
+      if (target === 1) hideTool(d.modal);
+      else setPartial(d.modal, target === 0.4);
+    });
   }
 
   function syncToolButtons() {
@@ -5066,7 +5210,10 @@
     const dock = document.getElementById("tool-dock");
     if (dock) dock.classList.toggle("has-open", anyOpen);
     const shell = document.querySelector(".app-shell");
-    if (shell) shell.classList.toggle("has-dock", anyOpen);
+    if (shell) {
+      shell.classList.toggle("has-dock", anyOpen);
+      shell.inert = anyOpen && dock.parentElement === document.body;
+    }
   }
 
   function openGCModal() {
@@ -5076,25 +5223,13 @@
       modal.dataset.built = "1";
       window.H2GC.build(modal, closeGCModal, (tab) => trackEvent({ type: "event", name: `gc_tab_${tab}` }));
     }
-    if (window.innerWidth <= 980) {
-      closeMF26Modal();
-      closeScratchpadModal();
-      closeAskModal();
-    }
-    const wasOpen = modal.classList.contains("open");
-    modal.classList.add("open");
-    modal.setAttribute("aria-hidden", "false");
-    syncToolButtons();
+    const wasOpen = showTool(modal);
     if (window.H2GC) requestAnimationFrame(() => window.H2GC.refreshLayout());
     if (!wasOpen) trackEvent({ type: "tool", tool: "gc" });
   }
 
   function closeGCModal() {
-    const modal = document.getElementById("gc-modal");
-    if (!modal) return;
-    modal.classList.remove("open");
-    modal.setAttribute("aria-hidden", "true");
-    syncToolButtons();
+    hideTool(document.getElementById("gc-modal"));
   }
 
   // -------------------- 10b. SCRATCHPAD WHITEBOARD (VECTOR PAN & ZOOM) --------------------
@@ -5643,15 +5778,7 @@
       });
     }
 
-    if (window.innerWidth <= 980) {
-      closeMF26Modal();
-      closeGCModal();
-      closeAskModal();
-    }
-    const wasOpen = modal.classList.contains("open");
-    modal.classList.add("open");
-    modal.setAttribute("aria-hidden", "false");
-    syncToolButtons();
+    const wasOpen = showTool(modal);
     if (!wasOpen) trackEvent({ type: "tool", tool: "scratchpad" });
     if (modal._syncScratchpad) modal._syncScratchpad();
     setTimeout(() => {
@@ -5660,11 +5787,7 @@
   }
 
   function closeScratchpadModal() {
-    const modal = document.getElementById("scratchpad-modal");
-    if (!modal) return;
-    modal.classList.remove("open");
-    modal.setAttribute("aria-hidden", "true");
-    syncToolButtons();
+    hideTool(document.getElementById("scratchpad-modal"));
   }
 
   // -------------------- 10c. ASK / GEMINI HANDOFF DRAWER --------------------
@@ -5808,25 +5931,13 @@
       };
     }
 
-    if (window.innerWidth <= 980) {
-      closeMF26Modal();
-      closeGCModal();
-      closeScratchpadModal();
-    }
-    const wasOpen = modal.classList.contains("open");
-    modal.classList.add("open");
-    modal.setAttribute("aria-hidden", "false");
-    syncToolButtons();
+    const wasOpen = showTool(modal);
     if (!wasOpen) trackEvent({ type: "tool", tool: "ask" });
     if (modal._syncAsk) modal._syncAsk();
   }
 
   function closeAskModal() {
-    const modal = document.getElementById("ask-modal");
-    if (!modal) return;
-    modal.classList.remove("open");
-    modal.setAttribute("aria-hidden", "true");
-    syncToolButtons();
+    hideTool(document.getElementById("ask-modal"));
   }
 
   // -------------------- 10d. QUESTION IMAGE SNAPSHOT MODAL --------------------
@@ -6411,6 +6522,7 @@
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
+    if (window.matchMedia) setupToolSheets();
     const toggleTool = (modalId, openFn, closeFn) => {
       const m = document.getElementById(modalId);
       if (m && m.classList.contains("open")) closeFn();

@@ -1554,39 +1554,7 @@ body::before {
   }
 }
 
-@media (max-width: 980px) {
-  .tool-dock {
-    display: contents;
-  }
-  .mf26-modal {
-    position: fixed;
-    inset: 0;
-    z-index: 1000;
-    background: rgba(28, 25, 22, 0.24);
-    display: flex;
-    justify-content: flex-end;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.24s ease;
-  }
-  .mf26-modal.open {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .mf26-drawer {
-    width: min(480px, 94vw);
-    height: 100%;
-    border-radius: 0;
-    border-top: none;
-    border-left: 1px solid var(--accent-border);
-    box-shadow: -8px 0 30px rgba(0, 0, 0, 0.14);
-    transform: translateX(100%);
-    transition: transform 0.32s var(--ease-out);
-  }
-  .mf26-modal.open .mf26-drawer {
-    transform: translateX(0);
-  }
-}
+.sheet-handle { display: none; }
 .mf26-head {
   flex-shrink: 0;
   display: flex;
@@ -1741,12 +1709,6 @@ summary:focus-visible {
 }
 
 /* Integrated Scratchpad Whiteboard */
-.scratch-drawer {
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  transition: none;
-}
 .scratch-topbar {
   flex-shrink: 0;
   display: flex;
@@ -2540,8 +2502,7 @@ summary:focus-visible {
   .part-actions:not(:hover):not(:focus-within) .part-flag-btn:not(.flagged) {
     transform: none;
   }
-  .app-shell, .mf26-drawer { transition: none; }
-  .tool-dock, .mf26-modal { transition: opacity 0.15s ease; }
+  .app-shell { transition: none; }
   .solve-rank-toast {
     transition: opacity 0.15s ease;
     transform: translate(-50%, 0);
@@ -3701,4 +3662,108 @@ summary:focus-visible {
   font-style: normal;
   font-weight: 500;
   color: var(--muted);
+}
+
+@media (max-width: 980px) {
+  :root {
+    --sheet-ease: cubic-bezier(0.32, 0.72, 0, 1);
+    --sheet-time: 260ms;
+  }
+  html:has(.tool-dock.has-open) {
+    overflow: hidden;
+    --sheet-time: 380ms;
+  }
+  .app-shell {
+    padding-top: max(18px, env(safe-area-inset-top));
+    padding-inline: max(14px, env(safe-area-inset-left)) max(14px, env(safe-area-inset-right));
+    transition: transform var(--sheet-time) var(--sheet-ease);
+  }
+  .app-shell.has-dock {
+    transform: scale(0.97);
+    border-radius: 18px;
+    overflow: clip;
+  }
+  .app-shell:where(:has(~ .tool-dock .open.partial)) { transform: scale(0.982); }
+  .tool-dock {
+    position: fixed;
+    inset: 0 0 auto;
+    height: 100dvh;
+    z-index: 1000;
+    overflow: hidden;
+    pointer-events: none;
+    transition: background-color var(--sheet-time) var(--sheet-ease);
+  }
+  .tool-dock.has-open { pointer-events: auto; background-color: rgb(28 25 22 / 25%); }
+  .tool-dock:has(.open.partial) { background-color: rgb(28 25 22 / 15%); }
+  .mf26-modal {
+    position: absolute;
+    inset: 0;
+    background: var(--paper);
+    overflow: hidden;
+    visibility: hidden;
+    transform: translateY(100%);
+    border-radius: 18px 18px 0 0;
+    transition: transform var(--sheet-time) var(--sheet-ease), border-radius var(--sheet-time) var(--sheet-ease), visibility 0s 260ms;
+  }
+  .mf26-modal.open {
+    z-index: 1;
+    visibility: visible;
+    transform: translateY(0);
+    border-radius: 0;
+    transition-delay: 0s;
+  }
+  .mf26-modal.open.partial { transform: translateY(40%); border-radius: 18px 18px 0 0; }
+  .mf26-modal:not(.open) { pointer-events: none; }
+  .mf26-modal:not(.open) .sheet-handle { pointer-events: auto; }
+  .mf26-modal:not(.open) .mf26-drawer > :not(.sheet-handle) { interactivity: inert; }
+  .mf26-modal.partial .mf26-drawer { height: 60%; }
+  .dragging .mf26-modal.partial .mf26-drawer { height: 100%; }
+  .open .ask-compose { min-height: 0; overflow-y: auto; }
+  .tool-dock:not(.dragging) #ask-modal.open .mf26-drawer { transition: height var(--sheet-time) var(--sheet-ease); }
+  .mf26-drawer {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .partial .mf26-drawer { padding-top: 0; }
+  .sheet-handle {
+    display: grid;
+    place-items: center;
+    flex: 0 0 30px;
+    width: 100%;
+    border: 0;
+    padding: 0;
+    background: var(--paper);
+    cursor: grab;
+  }
+  .sheet-handle::after {
+    content: "";
+    width: 38px;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--muted);
+    opacity: 0.55;
+  }
+  .sheet-handle, .mf26-head, .scratch-topbar { touch-action: none; user-select: none; }
+  .mf26-head, .scratch-topbar { padding: 0 14px 6px; background: var(--paper); }
+  .mf26-head h2, .scratch-title { font-size: 1.1rem; }
+  .mf26-drawer [id$="-close"] { min-width: 44px; min-height: 44px; font-size: 1rem; }
+  .mf26-drawer :is(input, textarea, select) { font-size: 16px; min-width: 0; }
+  .mf26-drawer :is(.mf26-body, .gc-body, .ask-messages, .scratch-pinned-parts) { overscroll-behavior: contain; }
+  .scratch-topbar { gap: 4px; justify-content: flex-start; }
+  .scratch-topbar-group { display: contents; }
+  .scratch-title, .scratch-q-label, #scratch-close { order: -1; }
+  .scratch-q-label { flex: 1 1 0; overflow-wrap: anywhere; }
+  .scratch-sep { flex-basis: 100%; height: 0; margin: 0; }
+  #scratch-expand { display: none; }
+  .scratch-pinned-parts { max-height: 18%; }
+  .app-shell.dragging, .tool-dock.dragging, .dragging .mf26-modal { transition: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .app-shell.has-dock, .app-shell { transform: none; transition: none; }
+    .tool-dock:not(.dragging) #ask-modal.open .mf26-drawer { transition: none; }
+    .tool-dock { transition: background-color 150ms ease; }
+    .mf26-modal { transform: none; opacity: 0; transition: opacity 150ms ease, visibility 0s 150ms; }
+    .mf26-modal.open { opacity: 1; }
+  }
 }
