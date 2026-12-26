@@ -3154,12 +3154,16 @@
     if (!isRandom) {
       const noteData = getQuestionNoteData(q.id);
 
+      noteData.entries = noteData.entries.filter(e => e.text || e.tags.length || e.part);
       const np = document.createElement("div");
       np.className = "notes-panel";
       np.innerHTML = `
         <div class="notes-head">
           <h3>Study Log &amp; Reflection <small id="save-ind" style="font-weight:400;color:var(--muted);"></small></h3>
-          <button type="button" class="notes-add-btn" id="add-note-entry" title="Add another entry" aria-label="Add another entry"><svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          <div class="note-actions">
+            <button type="button" class="btn" data-add-entry="mistake">+ Log a mistake</button>
+            <button type="button" class="btn" data-add-entry="note">+ Add a note</button>
+          </div>
         </div>
         <div id="note-entries-list"></div>
       `;
@@ -3288,16 +3292,17 @@
       };
 
       renderNoteEntries();
-      np.querySelector("#add-note-entry").onclick = () => {
+      np.querySelector(".note-actions").onclick = event => {
+        const kind = event.target.dataset.addEntry;
+        if (!kind) return;
         noteData.entries.push({
           id: String(Date.now()) + Math.random().toString(16).slice(2, 6),
-          kind: "mistake",
+          kind,
           part: "",
           tags: [],
           text: "",
           updatedAt: new Date().toISOString()
         });
-        saveNoteData();
         renderNoteEntries();
         const textareas = entriesList.querySelectorAll("textarea");
         if (textareas.length) textareas[textareas.length - 1].focus();
@@ -5074,6 +5079,7 @@
     modal.setAttribute("aria-hidden", "false");
     syncToolButtons();
     if (mobile) drawer.querySelector(".sheet-handle").focus({ preventScroll: true });
+    else if (window.matchMedia("(max-width: 1279px)").matches) drawer.querySelector('[id$="-close"]').focus({ preventScroll: true });
     return false;
   }
 

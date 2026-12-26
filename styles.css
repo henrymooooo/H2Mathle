@@ -78,6 +78,7 @@ body::before {
   gap: 40px;
   align-items: start;
   transition:
+    grid-template-columns var(--tile-duration) var(--ease-out),
     width var(--tile-duration) var(--ease-out),
     padding var(--tile-duration) var(--ease-out),
     gap var(--tile-duration) var(--ease-out);
@@ -88,6 +89,14 @@ body::before {
     padding: 20px 20px 80px 20px;
     gap: 20px;
   }
+}
+
+@media (min-width: 981px) and (max-width: 1279px) {
+  .app-shell.has-dock {
+    grid-template-columns: 0px 1fr;
+    gap: 0;
+  }
+  .app-shell.has-dock .folio-rail { visibility: hidden; }
 }
 
 .folio-rail {
@@ -1877,38 +1886,18 @@ summary:focus-visible {
 }
 
 /* Multiple mistake log entries */
-.notes-head {
+.notes-head, .note-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.notes-head {
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
   margin-bottom: 10px;
 }
 .notes-head h3 { margin: 0; font-size: 0.96rem; font-weight: 650; }
-.notes-add-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 4px;
-  border: 1px solid var(--accent-border);
-  background: #fff;
-  color: var(--muted);
-  font-size: 1.05rem;
-  line-height: 1;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
-}
-.notes-add-btn svg {
-  display: block;
-}
-.notes-add-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
+.note-actions .btn { padding: 0 10px; }
 .note-entry-card {
   position: relative;
   padding: 11px 12px;
