@@ -2593,21 +2593,26 @@
     }
 
     if (part.type === "self") {
-      if (!pState.revealed) {
-        const btn = document.createElement("button");
-        btn.className = "btn btn-primary";
-        btn.textContent = "Reveal Worked Solution";
-        btn.onclick = () => {
+      const btn = document.createElement("button");
+      zone.appendChild(btn);
+      const panel = disclosure(btn);
+      btn.onclick = () => {
+        if (!pState.revealed) {
           pState.revealed = true;
           if (!isRandom) saveState();
           else syncBookmarkProgress(record.questionId, record);
           if (qMeta) trackQuestionProgress(qMeta.q, record, qMeta.mode, "reveal");
-          renderPartCard(pCard, part, idx, record, isRandom, qMeta);
-        };
-        zone.appendChild(btn);
-      } else {
+        }
+        showWorkedSolution(btn.getAttribute("aria-expanded") !== "true");
+      };
+      showWorkedSolution(!!pState.revealed);
+      function showWorkedSolution(open) {
+        panel.setOpen(open);
+        btn.className = pState.revealed ? "btn btn-ghost" : "btn btn-primary";
+        btn.textContent = open ? "Hide Worked Solution" : pState.revealed ? "Show Worked Solution" : "Reveal Worked Solution";
+        if (!open || panel.content.firstChild) return;
         const diagHtml = renderDiagramBox(part.solutionSvg, part.solutionImg);
-        zone.innerHTML = `<div class="solution-box">${diagHtml}${renderMathText(part.solution)}</div>`;
+        panel.content.innerHTML = `<div class="solution-box">${diagHtml}${renderMathText(part.solution)}</div>`;
         const row = document.createElement("div");
         row.className = "controls-row";
         row.innerHTML = `
@@ -2622,11 +2627,12 @@
             else syncBookmarkProgress(record.questionId, record);
             if (qMeta) trackQuestionProgress(qMeta.q, record, qMeta.mode, pState.status === "ok" ? "self_ok" : "self_bad", prevQStatus);
             renderPartCard(pCard, part, idx, record, isRandom, qMeta);
+            pCard.querySelector(`[data-grade="${pState.status}"]`).focus({ preventScroll: true });
             pCard.classList.add(pState.status === "ok" ? "pop-ok" : "shake");
             updateMetaBar();
           };
         });
-        zone.appendChild(row);
+        panel.content.appendChild(row);
       }
       return;
     }
@@ -3046,19 +3052,19 @@
     card.className = "card";
     const bookmarked = isBookmarked(q.id);
     card.innerHTML = `
-      <div class="q-header">
-        <div>
-          <div class="q-source">
-            ${q.school} • ${q.paper} • ${q.qNum}${totalMarks ? ` • ${totalMarks}m` : ""}
-            <span class="q-timer-wrap">
-              <button type="button" class="q-timer-pill ${qTimer.running ? "running" : ""}" id="q-timer-btn" title="Question timer (click to start or pause)">
-                ${qTimer.elapsedSec > 0 || qTimer.running ? formatMMSS(qTimer.elapsedSec) : "Timer"}
-              </button>
-              ${qTimer.elapsedSec > 0 ? `<button type="button" class="q-timer-reset" id="q-timer-reset" title="Reset timer">↺</button>` : ""}
-            </span>
-            <button type="button" class="q-snap-btn" id="q-snap-btn" aria-label="Copy question as image" title="Copy question as image">${snapIconSvg()}</button>
-            <button type="button" class="q-bookmark-btn ${bookmarked ? "bookmarked" : ""}" id="q-bookmark-btn" aria-pressed="${bookmarked ? "true" : "false"}" aria-label="${bookmarked ? "Remove bookmark" : "Bookmark to finish later"}" title="${bookmarked ? "Bookmarked in Study Log (click to remove)" : "Bookmark to finish later"}">${bookmarkIconSvg(bookmarked)}</button>
-          </div>
+      <div class="q-header question-header">
+        <div class="q-source">
+          ${q.school} ${q.paper.replace("Prelim Paper ", "· P")} ${q.qNum}${totalMarks ? ` · ${totalMarks} mark${totalMarks === 1 ? "" : "s"}` : ""}
+        </div>
+        <div class="question-tools">
+          <span class="q-timer-wrap">
+            <button type="button" class="q-timer-pill ${qTimer.running ? "running" : ""}" id="q-timer-btn" title="Question timer (click to start or pause)">
+              ${qTimer.elapsedSec > 0 || qTimer.running ? formatMMSS(qTimer.elapsedSec) : "Timer"}
+            </button>
+            ${qTimer.elapsedSec > 0 ? `<button type="button" class="q-timer-reset" id="q-timer-reset" title="Reset timer">↺</button>` : ""}
+          </span>
+          <button type="button" class="q-snap-btn" id="q-snap-btn" aria-label="Copy question as image" title="Copy question as image">${snapIconSvg()}</button>
+          <button type="button" class="q-bookmark-btn ${bookmarked ? "bookmarked" : ""}" id="q-bookmark-btn" aria-pressed="${bookmarked ? "true" : "false"}" aria-label="${bookmarked ? "Remove bookmark" : "Bookmark to finish later"}" title="${bookmarked ? "Bookmarked in Study Log (click to remove)" : "Bookmark to finish later"}">${bookmarkIconSvg(bookmarked)}</button>
         </div>
         <div class="tag-row">
           ${q.topics.map(t => `<span class="topic-pill">${t}</span>`).join("")}${(isRandom && qHistStatus === "solved") ? '<span class="topic-pill topic-pill-solved">Solved</span>' : ""}
