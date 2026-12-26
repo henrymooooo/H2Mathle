@@ -1,6 +1,6 @@
 // Launches the built exe and checks, through WebView2's debugging port, that the app
 // renders its question, math and fonts from the files inside the exe.
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -12,14 +12,19 @@ const app = spawn(exe, [], {
 });
 
 async function findPage() {
+  let seen = "nothing answered on the debugging port";
   for (let i = 0; i < 60; i++) {
     try {
       const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      seen = JSON.stringify(targets.map((t) => [t.type, t.url]));
       const page = targets.find((t) => t.type === "page" && t.url.includes("tauri.localhost"));
       if (page) return page;
     } catch (_) {}
     await sleep(1000);
   }
+  console.log("Debugging port:", seen);
+  console.log("App exit code:", app.exitCode);
+  console.log(execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object Name -match \'H2Mathle|msedgewebview2\' | ForEach-Object CommandLine"').toString());
   throw new Error("The app window did not appear within 60 seconds");
 }
 
