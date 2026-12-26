@@ -1559,11 +1559,13 @@ body::before {
   }
   .mf26-modal.open ~ #ask-modal.open {
     flex-grow: 0.5;
+    min-height: min-content;
   }
   @media (max-height: 930px) {
     .mf26-modal.open ~ #ask-modal.open { flex-grow: 0.7; }
   }
   .mf26-modal.open ~ #ask-modal.open .mf26-drawer {
+    height: auto;
     overflow-y: auto;
   }
   .mf26-modal.open ~ #ask-modal.open .ask-messages {
@@ -1864,6 +1866,7 @@ summary:focus-visible {
   display: none;
 }
 .ask-compose {
+  flex-direction: column;
   flex-shrink: 0;
   display: flex;
   gap: 6px;
@@ -1889,6 +1892,26 @@ summary:focus-visible {
   min-height: 32px;
   padding: 0 12px;
   font-size: 0.8rem;
+}
+
+@media (min-width: 981px) {
+  .mf26-modal.open ~ #ask-modal.open {
+    .mf26-head { padding-block: 3px; }
+    .scratch-pinned-parts { max-height: 5rem; }
+    .ask-messages { padding-block: 4px; }
+    .ask-empty, .ask-compose {
+      display: flex;
+      flex-flow: row wrap;
+      align-items: center;
+      gap: 5px 10px;
+    }
+    .ask-chips, .ask-copy-status { margin: 0; }
+    .ask-chips .btn { padding-inline: 4px; }
+    .ask-empty:has(.ask-copy-status:not(:empty)) .ask-help { display: none; }
+    .ask-compose { padding-block: 5px; }
+    .ask-compose textarea { flex: 1 1 220px; height: 36px; min-height: 36px; }
+    .ask-compose > div { margin-left: auto; }
+  }
 }
 
 /* Multiple mistake log entries */
