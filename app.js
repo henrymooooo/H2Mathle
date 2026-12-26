@@ -6659,8 +6659,19 @@
         }
       };
     }
+    function markShortcutFocus() {
+      const target = document.activeElement;
+      if (!target.matches(".folio-tools button, .tool-dock button")) return;
+      target.classList.add("shortcut-focus");
+      target.addEventListener("blur", () => target.classList.remove("shortcut-focus"), { once: true });
+    }
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { closeSnapshotModal(); closeMF26Modal(); closeGCModal(); closeScratchpadModal(); closeAskModal(); return; }
+      if (e.key === "Escape") {
+        const shortcut = document.activeElement.classList.contains("shortcut-focus");
+        closeSnapshotModal(); closeMF26Modal(); closeGCModal(); closeScratchpadModal(); closeAskModal();
+        if (shortcut) markShortcutFocus();
+        return;
+      }
       if (isEditableTarget(e.target)) return;
       const scratchModal = document.getElementById("scratchpad-modal");
       if (scratchModal && scratchModal.classList.contains("open") && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
@@ -6675,6 +6686,8 @@
       else if (e.key === "c" || e.key === "C") toggleTool("gc-modal", openGCModal, closeGCModal);
       else if (e.key === "w" || e.key === "W") toggleTool("scratchpad-modal", openScratchpadModal, closeScratchpadModal);
       else if (e.key === "a" || e.key === "A") toggleTool("ask-modal", openAskModal, closeAskModal);
+      else return;
+      markShortcutFocus();
     });
     try {
       await loadBankScripts();

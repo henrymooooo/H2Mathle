@@ -1652,6 +1652,7 @@ summary:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+button.shortcut-focus:focus-visible { outline: none; }
 .btn:active:not(:disabled),
 .q-snap-btn:active,
 .q-bookmark-btn:active {
