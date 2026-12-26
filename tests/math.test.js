@@ -1222,6 +1222,7 @@ function browserSession(storage) {
   const source = fs.readFileSync(path.join(ROOT, "app.js"), "utf8");
   vm.runInContext(source.replace("  window.H2Grader = {", `
     window.session = {
+      buildGeminiHandoffPrompt, pinnedPartsByQuestion,
       saveState, loadBankScripts, getDailyQuestion, syncPush, hasMeaningfulLocalState, sheetTarget,
       get state() { return state; },
       rollover(render) {
@@ -1236,6 +1237,23 @@ function browserSession(storage) {
   tab.handlers = handlers;
   return tab;
 }
+
+test("Ask limits prompts to pins and keeps answers out of hints and concepts", () => {
+  const { buildGeminiHandoffPrompt, pinnedPartsByQuestion } = browserSession().session;
+  const q = { id: "example", school: "Test", paper: "P1", qNum: "Q1", topics: ["Vectors"],
+    parts: ["A", "B"].map(label => ({ label, marks: 2, prompt: "Task " + label, solution: "Solution " + label })) };
+  const record = { questionId: q.id, parts: [{ userInputs: ["123"] }, { userInputs: ["456"] }] };
+  const prompt = mode => buildGeminiHandoffPrompt(q, "my reasoning", mode, record);
+  assert.match(prompt("explain"), /Solution A[\s\S]*Solution B/);
+  pinnedPartsByQuestion[q.id] = new Set([1]);
+  for (const mode of ["hint", "concept", "check", "explain"]) {
+    const text = prompt(mode);
+    assert.match(text, /Task B[\s\S]*my reasoning/);
+    assert.doesNotMatch(text, /Task A|Solution A|123/);
+    assert.equal(text.includes("Solution B"), mode === "check" || mode === "explain");
+    assert.equal(text.includes("456"), mode === "check");
+  }
+});
 
 test("tool sheets settle at the nearest height and follow a flick", () => {
   const { sheetTarget } = browserSession().session;

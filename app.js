@@ -698,6 +698,7 @@
   let bookmarksPanelOpen = null;
   let activeMathField = null;
   let activeQuestionId = null;
+  let activeQuestionRecord = null;
   let qTimer = { questionId: null, elapsedSec: 0, running: false, intervalId: null };
 
   function isEditableTarget(el) {
@@ -3016,10 +3017,24 @@
         syncFeedbackContext();
         const emptyCard = document.createElement("div");
         emptyCard.className = "card";
-        emptyCard.innerHTML = `<p style="color:var(--muted);font-family:var(--sans);margin:0;">No questions match those filters. <button class="btn btn-ghost" id="reset-flts" style="margin-left:8px;">Reset filters</button></p>`;
+        const exhausted = randomFilters.status === "unseen" && !filteredPool.length && scopedPool.length > 0;
+        const missed = scopedPool.some(item => getHist(item.id) === "missed");
+        emptyCard.classList.add("empty-state");
+        emptyCard.innerHTML = exhausted ? `
+          <h3>${solvedInScope === scopedPool.length ? "Every question solved" : "No unseen questions left"}</h3>
+          <p>${escapeHtml(scopeLabel)} · ${solvedInScope} of ${scopedPool.length} solved</p>
+          ${missed ? '<button class="btn" id="review-missed">Review missed questions</button>' : ""}
+          <button class="btn btn-primary" id="reset-flts">Practise again</button>`
+          : '<p>No questions match those filters.</p><button class="btn" id="reset-flts">Reset filters</button>';
         wrap.appendChild(emptyCard);
+        const review = emptyCard.querySelector("#review-missed");
+        if (review) review.onclick = () => {
+          randomFilters.status = "missed";
+          pickRandom();
+        };
         emptyCard.querySelector("#reset-flts").onclick = () => {
-          randomFilters = { topic: "all", school: "all", status: "all" };
+          if (exhausted) randomFilters.status = "all";
+          else randomFilters = { topic: "all", school: "all", status: "all" };
           pickRandom();
         };
         return;
@@ -3036,6 +3051,7 @@
     }
 
     activeQuestionId = q.id;
+    activeQuestionRecord = record;
     ensureQuestionTimer(q.id);
     updateWhiteboardCounter(q.id);
     syncOpenDrawers();
@@ -4558,6 +4574,19 @@
       .map(([qId, nd, nonEmpty]) => [qId, nd, nonEmpty.filter(e => e.kind === "note")])
       .filter(([_, __, list]) => list.length > 0);
 
+    if (!allNoteItems.length && !bookmarkedItems.length && !flaggedItems.length) {
+      logQuery = logTopic = "";
+      mistakeTagFilter = "all";
+      main.innerHTML = `<div class="card empty-state">
+        <h2>Your Study Log is empty</h2>
+        <p>Bookmark a question, flag a part or write a note to find it here later.</p>
+        <button class="btn btn-primary" id="log-pure">Today's Pure</button>
+        <button class="btn" id="log-stats">Today's Statistics</button>
+      </div>`;
+      main.querySelector("#log-pure").onclick = () => switchTab("pure");
+      main.querySelector("#log-stats").onclick = () => switchTab("stats");
+      return;
+    }
     const modeBaseItems = studyLogMode === "mistakes"
       ? mistakeQuestionItems
       : studyLogMode === "notes"
@@ -4592,7 +4621,7 @@
         </div>
         ${isBookmarksOpen ? `
           <div class="flagged-list" id="bookmarks-list">
-            ${bookmarkedItems.length ? bookmarkedItems.map(item => `
+            ${bookmarkedItems.map(item => `
               <div class="flagged-item">
                 <div class="flagged-item-main" data-resume-bm="${item.q.id}">
                   <div class="flagged-item-topics">${(item.q.topics || []).join(" • ") || "General"}</div>
@@ -4608,7 +4637,7 @@
                   <button type="button" class="flagged-unflag-btn" data-remove-bm="${item.q.id}" title="Remove bookmark">×</button>
                 </div>
               </div>
-            `).join("") : `<p class="flagged-empty">No bookmarked questions right now. Click the bookmark icon in any question header to save your progress and finish it later.</p>`}
+            `).join("")}
           </div>
         ` : ""}
       </div>
@@ -4632,7 +4661,7 @@
         </div>
         ${flaggedPanelOpen ? `
           <div class="flagged-list" id="flagged-list">
-            ${flaggedItems.length ? flaggedItems.map(item => `
+            ${flaggedItems.map(item => `
               <div class="flagged-item">
                 <div class="flagged-item-main" data-jump="${item.q.id}">
                   <div class="flagged-item-topics">${(item.q.topics || []).join(" • ") || "General"}</div>
@@ -4647,7 +4676,7 @@
                   <button type="button" class="flagged-unflag-btn" data-unflag="${item.q.id}" title="Unflag this question">×</button>
                 </div>
               </div>
-            `).join("") : `<p class="flagged-empty">No flagged questions right now. Hover over the dot on any question part and click the flag icon to bookmark it for review.</p>`}
+            `).join("")}
           </div>
         ` : ""}
       </div>
@@ -4672,10 +4701,10 @@
       <div class="card animate-in">
         <div class="q-header">
           <div class="q-source">Study Log</div>
-          <small style="color:var(--muted);font-family:var(--sans);">${allNoteItems.length} logged question(s)</small>
+          <small style="color:var(--muted);font-family:var(--sans);">${allNoteItems.length} logged question${allNoteItems.length === 1 ? "" : "s"}</small>
         </div>
-        ${bookmarksPanelHtml}
-        ${flaggedPanelHtml}
+        ${bookmarkedItems.length ? bookmarksPanelHtml : ""}
+        ${flaggedItems.length ? flaggedPanelHtml : ""}
         ${modeTabsHtml}
         ${modeBaseItems.length ? `<div class="log-search">
           <input type="search" id="log-query" aria-label="Search study entries" placeholder="Search notes, questions or errors">
@@ -4822,8 +4851,8 @@
     }
     if (!modeBaseItems.length) {
       const emptyMsg = studyLogMode === "notes"
-        ? "No study notes yet. Switch any entry below a question to Note to save alternative methods or formulas."
-        : "No written mistake notes yet. After attempting any Pure or Stats question, tag your errors or jot down what to remember.";
+        ? "Choose Add a note below a daily question to save a method or formula."
+        : "Choose Log a mistake below a daily question to record what went wrong.";
       list.innerHTML = `<p style="color:var(--muted);font-family:var(--sans);font-size:0.88rem;">${emptyMsg}</p>`;
       return;
     }
@@ -5415,11 +5444,14 @@
               <button type="button" class="btn" id="scratch-eraser">Eraser</button>
               <button type="button" class="btn" id="scratch-pan" title="Pan mode (or hold Space / middle-click / 2-finger drag)">Pan</button>
               <button type="button" class="btn" id="scratch-undo" title="Undo last stroke (Ctrl+Z)">↶ Undo</button>
-              <button type="button" class="btn" id="scratch-grid">Grid: On</button>
             </div>
             <div class="scratch-topbar-group">
-              <button type="button" class="btn btn-ghost" id="scratch-clear">Clear</button>
-              <button type="button" class="btn btn-ghost" id="scratch-zoom" title="Reset pan & zoom">100%</button>
+              <button type="button" class="btn" id="board-more" aria-label="More Whiteboard tools" aria-controls="board-options" aria-expanded="false">•••</button>
+              <div id="board-options">
+                <button type="button" class="btn" id="scratch-grid">Grid: On</button>
+                <button type="button" class="btn btn-ghost" id="scratch-zoom" title="Reset pan & zoom" aria-label="Reset pan and zoom">100%</button>
+                <button type="button" class="btn btn-ghost" id="scratch-clear">Clear</button>
+              </div>
               <button type="button" class="btn btn-ghost" id="scratch-expand" title="Expand / Restore width">⤢</button>
               <button type="button" class="btn btn-ghost" id="scratch-close" title="Close (Esc)">✕</button>
             </div>
@@ -5435,6 +5467,14 @@
       const stage = modal.querySelector("#scratch-stage");
       const canvas = modal.querySelector("#scratch-canvas");
       const zoomBtn = modal.querySelector("#scratch-zoom");
+      const more = modal.querySelector("#board-more");
+      more.onclick = () => more.setAttribute("aria-expanded", String(more.getAttribute("aria-expanded") !== "true"));
+      modal.querySelector("#board-options").onclick = event => {
+        if (event.target.closest("button") && more.offsetWidth) {
+          more.setAttribute("aria-expanded", "false");
+          more.focus({ preventScroll: true });
+        }
+      };
       const ctx = canvas.getContext("2d");
 
       const activePointers = new Map();
@@ -5766,7 +5806,7 @@
       }, { passive: false });
 
       window.addEventListener("keydown", (e) => {
-        if (e.code === "Space" && modal.classList.contains("open") && !isEditableTarget(e.target)) {
+        if (e.code === "Space" && modal.classList.contains("open") && !isEditableTarget(e.target) && !e.target.closest("dialog")) {
           e.preventDefault();
           if (!spaceDown) { spaceDown = true; syncGridAndCursor(); }
         }
@@ -5874,6 +5914,7 @@
   }
 
   function closeWhiteboardModal() {
+    document.getElementById("board-more")?.setAttribute("aria-expanded", "false");
     hideTool(document.getElementById("whiteboard-modal"));
   }
 
@@ -5903,22 +5944,34 @@
       .trim();
   }
 
-  function buildGeminiHandoffPrompt(qObj, userQuestion) {
-    const qText = (userQuestion || "").trim() || "Walk me through how to approach this question step by step.";
+  function buildGeminiHandoffPrompt(qObj, userQuestion, mode, record) {
+    const prompts = {
+      hint: "Give me one hint without revealing the answer.",
+      concept: "Explain the key concept or MF27 formula without solving the question.",
+      explain: "Walk me through the solution step by step.",
+      check: "Check my working and explain my first mistake. Ask for my working if it is missing."
+    };
+    const qText = [prompts[mode], userQuestion.trim()].filter(Boolean).join("\n") || prompts.explain;
     if (!qObj) {
       return `Singapore A-Level H2 Math (9758) question:\n\n${qText}`;
     }
     const pinnedSet = pinnedPartsByQuestion[qObj.id];
-    const focusedLabels = pinnedSet && pinnedSet.size > 0
-      ? [...pinnedSet].sort((a, b) => a - b).map(i => qObj.parts[i]?.label).filter(Boolean)
-      : [];
-    const partsText = (qObj.parts || []).map(p =>
-      `Part ${p.label} [${p.marks}m]: ${stripHtmlForPrompt(p.prompt)}\nOfficial Solution: ${stripHtmlForPrompt(p.solution || "N/A")}`
-    ).join("\n\n");
+    const partsText = qObj.parts.flatMap((p, i) => {
+      if (pinnedSet?.size && !pinnedSet.has(i)) return [];
+      const lines = [`Part ${p.label} [${p.marks}m]: ${stripHtmlForPrompt(p.prompt)}`];
+      if ((mode === "explain" || mode === "check") && p.solution) {
+        lines.push("Official Solution: " + stripHtmlForPrompt(p.solution));
+      }
+      if (mode === "check" && record?.questionId === qObj.id) {
+        record.parts[i]?.userInputs?.forEach((value, index) => {
+          if (value) lines.push(`My answer (${p.fields?.[index]?.label || index + 1}): ${value}`);
+        });
+      }
+      return lines.join("\n");
+    }).join("\n\n");
     return [
       "I'm studying Singapore A-Level H2 Mathematics (9758). Please be concise and give clear step-by-step guidance.",
       `Question: ${qObj.school} ${qObj.paper} ${qObj.qNum} (Topics: ${(qObj.topics || []).join(", ")})`,
-      focusedLabels.length ? `Focus specifically on: Part ${focusedLabels.join(", Part ")}` : "",
       qObj.stem ? `Stem:\n${stripHtmlForPrompt(qObj.stem)}` : "",
       partsText,
       `My question:\n${qText}`
@@ -5934,17 +5987,18 @@
         <div class="mf26-drawer" role="dialog" aria-label="Ask Gemini">
           <div class="mf26-head">
             <h2>Ask <small id="ask-q-label" style="font-weight:400;color:var(--muted);font-family:var(--sans);font-size:0.78rem;"></small></h2>
+            <button type="button" class="btn btn-ghost" id="ask-preview" aria-haspopup="dialog">Preview prompt</button>
             <button type="button" class="btn btn-ghost" id="ask-close" title="Close (Esc)">✕</button>
           </div>
           <div class="scratch-pinned-parts" id="ask-pinned-parts" style="display:none;"></div>
           <div class="ask-messages">
             <div class="ask-empty">
-              <span class="ask-help">Copy question, pins &amp; prompt. Paste with <strong>Ctrl+V</strong>.</span>
+              <span class="ask-help">Pin parts to focus the prompt.</span>
               <div class="ask-chips">
-                <button type="button" class="btn" data-prompt="Give me a small hint to start this question without spoiling the answer.">Hint</button>
-                <button type="button" class="btn" data-prompt="What key concept or formula from MF27 applies here?">Key concept</button>
-                <button type="button" class="btn" data-prompt="Walk me through the solution step by step.">Explain</button>
-                <button type="button" class="btn" data-prompt="Where did I go wrong? Here is my working: ">Check my working</button>
+                <button type="button" class="btn" data-prompt="hint" aria-pressed="false">Hint</button>
+                <button type="button" class="btn" data-prompt="concept" aria-pressed="false">Key concept</button>
+                <button type="button" class="btn" data-prompt="explain" aria-pressed="false">Explain</button>
+                <button type="button" class="btn" data-prompt="check" aria-pressed="false">Check my working</button>
               </div>
               <div id="ask-copy-status" class="ask-copy-status" role="status"></div>
             </div>
@@ -5964,10 +6018,19 @@
       const copyOnlyBtn = modal.querySelector("#ask-copy-only");
       const openGeminiBtn = modal.querySelector("#ask-open-gemini");
 
-      const copyPrompt = async (openTab) => {
+      const currentPrompt = () => {
         const key = getActiveScratchKey();
         const qObj = key !== "general" ? window.H2_QUESTIONS.find(x => x.id === key) : null;
-        const payload = buildGeminiHandoffPrompt(qObj, inputEl.value);
+        const mode = modal.querySelector('[data-prompt][aria-pressed="true"]')?.dataset.prompt;
+        return buildGeminiHandoffPrompt(qObj, inputEl.value, mode, activeQuestionRecord);
+      };
+      modal.querySelector("#ask-preview").onclick = () => {
+        const preview = document.getElementById("prompt-preview");
+        preview.querySelector("pre").textContent = currentPrompt();
+        preview.showModal();
+      };
+      const copyPrompt = async (openTab) => {
+        const payload = currentPrompt();
         try {
           await navigator.clipboard.writeText(payload);
           statusEl.style.color = "var(--ok)";
@@ -5985,8 +6048,10 @@
 
       modal.querySelectorAll("[data-prompt]").forEach(b => {
         b.onclick = () => {
-          inputEl.value = b.dataset.prompt;
-          inputEl.focus();
+          const selected = b.getAttribute("aria-pressed") === "true";
+          modal.querySelectorAll("[data-prompt]").forEach(btn => btn.setAttribute("aria-pressed", String(btn === b && !selected)));
+          statusEl.textContent = "";
+          if (!selected && b.dataset.prompt === "check") inputEl.focus();
         };
       });
 
@@ -6001,8 +6066,17 @@
       modal.querySelector("#ask-close").onclick = closeAskModal;
       modal.onclick = (e) => { if (e.target === modal) closeAskModal(); };
 
+      const drafts = new Map();
+      let draftKey;
       modal._syncAsk = () => {
         const key = getActiveScratchKey();
+        if (key !== draftKey) {
+          if (draftKey && inputEl.value) drafts.set(draftKey, inputEl.value);
+          inputEl.value = drafts.get(key) || "";
+          drafts.delete(key);
+          draftKey = key;
+          modal.querySelectorAll("[data-prompt]").forEach(btn => btn.setAttribute("aria-pressed", "false"));
+        }
         modal.querySelector("#ask-q-label").textContent = key === "general" ? "" : `(${key})`;
         statusEl.textContent = "";
         const pinnedBox = modal.querySelector("#ask-pinned-parts");
@@ -6736,6 +6810,25 @@
         }
       };
     }
+    const shortcuts = document.getElementById("shortcuts");
+    document.getElementById("btn-shortcuts").onclick = () => shortcuts.showModal();
+
+    function partShortcut(key) {
+      const parts = [...document.querySelectorAll("#parts-container .part-card")];
+      if (!parts.length) return;
+      const current = parts.indexOf(document.activeElement.closest(".part-card"));
+      const visible = parts.findIndex(part => part.getBoundingClientRect().bottom > 40);
+      let index = current < 0 ? Math.max(0, visible) : current;
+      if (current >= 0 && key === "j") index = Math.min(index + 1, parts.length - 1);
+      if (current >= 0 && key === "k") index = Math.max(index - 1, 0);
+      const part = parts[index];
+      part.tabIndex = -1;
+      part.focus({ preventScroll: true });
+      part.scrollIntoView({ block: "nearest" });
+      if (key === "f") part.querySelector(".part-flag-btn").click();
+      if (key === "p") part.querySelector(".part-pin-dot").click();
+    }
+
     function markShortcutFocus() {
       const target = document.activeElement;
       if (!target.matches(".folio-tools button, .tool-dock button")) return;
@@ -6743,6 +6836,7 @@
       target.addEventListener("blur", () => target.classList.remove("shortcut-focus"), { once: true });
     }
     document.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") {
         const shortcut = document.activeElement.classList.contains("shortcut-focus");
         closeSnapshotModal(); closeMF26Modal(); closeGCModal(); closeWhiteboardModal(); closeAskModal();
@@ -6757,6 +6851,17 @@
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('#snap-modal[aria-hidden="false"]')) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        shortcuts.showModal();
+        return;
+      }
+      if (!e.shiftKey && !e.repeat && !document.querySelector(".app-shell[inert]")) {
+        const key = e.key.toLowerCase();
+        if (key === "b") document.getElementById("q-bookmark-btn")?.click();
+        if (["j", "k", "f", "p"].includes(key)) partShortcut(key);
+      }
       const tabKeys = { "1": "pure", "2": "stats", "3": "random", "4": "calendar", "5": "mistakes" };
       if (tabKeys[e.key]) { switchTab(tabKeys[e.key]); return; }
       if (e.key === "m" || e.key === "M") toggleTool("mf26-modal", openMF26Modal, closeMF26Modal);

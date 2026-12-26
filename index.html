@@ -103,6 +103,8 @@
             <span class="colophon-sep">&middot;</span>
             <button type="button" class="colophon-link" id="btn-privacy" aria-expanded="false">Privacy</button>
             <span class="colophon-sep">&middot;</span>
+            <button type="button" class="colophon-link" id="btn-shortcuts" aria-haspopup="dialog">Shortcuts</button>
+            <span class="colophon-sep">&middot;</span>
             <a class="colophon-link" href="https://buymeacoffee.com/henrymoo" target="_blank" rel="noopener noreferrer">Buy me a coffee</a>
           </div>
           <div class="privacy-panel" id="privacy-panel" hidden>
@@ -146,6 +148,24 @@
   </div>
 
   <div id="snap-modal" class="snap-modal" aria-hidden="true"></div>
+  <dialog class="folio-dialog" id="shortcuts" aria-labelledby="shortcuts-heading">
+    <form method="dialog"><h2 id="shortcuts-heading">Keyboard shortcuts</h2><button class="btn">Close</button></form>
+    <dl>
+      <dt>Next / previous part</dt><dd>J / K</dd>
+      <dt>Flag part</dt><dd>F</dd>
+      <dt>Pin part</dt><dd>P</dd>
+      <dt>Bookmark question</dt><dd>B</dd>
+      <dt>Switch tabs</dt><dd>1 – 5</dd>
+      <dt>MF27 / Calculator</dt><dd>M / C</dd>
+      <dt>Whiteboard / Ask</dt><dd>W / A</dd>
+      <dt>Close tools</dt><dd>Esc</dd>
+      <dt>Show shortcuts</dt><dd>?</dd>
+    </dl>
+  </dialog>
+  <dialog class="folio-dialog" id="prompt-preview" aria-labelledby="preview-heading">
+    <form method="dialog"><h2 id="preview-heading">Prompt preview</h2><button class="btn">Close</button></form>
+    <pre tabindex="0"></pre>
+  </dialog>
 
   <!-- Core bank initializer & manifest -->
   <script src="questions.js"></script>

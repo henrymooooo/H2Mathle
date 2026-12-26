@@ -27,7 +27,7 @@ A few extra study tools stay hidden until you open them:
 - MF27 (`M`): searchable formula reference drawer.
 - Calculator (`C`): built-in graphing calculator drawer with five tabs: Stats (Normal CDF, `invNorm`, Binomial, 1-sample Z-Test and T-Test, 1-Var stats, and `LinReg` with non-linear transforms), Calc (scientific tape with `nCr`, `nPr`, `!`, `Ans`, and `RAD`/`DEG`), Solve (2x2 to 4x4 simultaneous equations and degree 2 to 4 real or complex polynomial roots), Calculus (`fnInt` and `nDeriv`), and Graph (interactive `Y1`/`Y2` plotter with trace, Zeros, and Intersect).
 - Whiteboard (`W`): draw with vector strokes, erase whole strokes, pan (`Space+drag`, middle-click, or two-finger drag), zoom, toggle the grid, undo with `Ctrl+Z`, and pin question parts.
-- Ask (`A`): copies the current question, official solution, and any pinned parts along with your prompt to the clipboard and opens Gemini in a new tab.
+- Ask (`A`) lets you preview and copy a prompt to paste into Gemini. Pin parts to focus on them. Hint and Key concept leave out official solutions. Explain includes them, and Check my working also includes answers you typed into the question.
 - Stopwatch: optional per-question timer in the question header.
 
 ## Project structure
@@ -65,6 +65,10 @@ The app follows your device's reduced motion setting. When it's on, drawers open
 - `C`: toggle Calculator
 - `W`: toggle Whiteboard
 - `A`: toggle Ask drawer
+- `J` and `K`: move to the next or previous question part
+- `F` and `P`: flag or pin the current part
+- `B`: bookmark or unbookmark the question
+- `?`: show shortcuts, also available in the footer
 - `Esc`: close open drawer
 
 ## Notes
