@@ -1495,7 +1495,7 @@ body::before {
 .practice-topics select, .log-search input { flex: 1; min-width: 0; }
 .practice-topics select, .log-search select { min-height: 40px; }
 #toggle-filters[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent); }
-.random-filters[hidden] { display: none; }
+#practice-filters { width: 100%; margin-top: -10px; }
 .log-search { margin-bottom: 12px; }
 .log-search input {
   flex-basis: 220px;
@@ -1971,13 +1971,13 @@ button.shortcut-focus:focus-visible { outline: none; }
   justify-content: space-between;
   align-items: center;
 }
-.notes-head h3 { margin: 0; font-size: 0.96rem; font-weight: 650; }
+.notes-head h3 { margin: 0; font-size: 0.96rem; font-weight: 400; }
 .note-actions .btn { padding: 0 10px; }
 @media (hover: hover) and (pointer: fine) {
   .note-actions .btn { min-height: 32px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #note-entries-list .part-disclosure {
+  #note-entries-list .part-disclosure, #practice-filters {
     transition: grid-template-rows var(--tile-duration) var(--ease-out), opacity 0.24s ease;
   }
 }

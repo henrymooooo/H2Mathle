@@ -2611,7 +2611,7 @@
       showWorkedSolution(!!pState.revealed);
       function showWorkedSolution(open) {
         panel.setOpen(open);
-        btn.className = pState.revealed ? "btn btn-ghost" : "btn btn-primary";
+        btn.className = open ? "btn btn-ghost" : "btn btn-primary";
         btn.textContent = open ? "Hide Worked Solution" : pState.revealed ? "Show Worked Solution" : "Reveal Worked Solution";
         if (!open || panel.content.firstChild) return;
         const diagHtml = renderDiagramBox(part.solutionSvg, part.solutionImg);
@@ -2953,18 +2953,22 @@
           </select>
           <button type="button" class="btn" id="toggle-filters" aria-expanded="${practiceFiltersOpen}" aria-controls="practice-filters">Filters${randomFilters.status === "all" ? "" : " · " + randomFilters.status}</button>
         </div>
-        <div class="random-filters" id="practice-filters" ${practiceFiltersOpen ? "" : "hidden"}>
-          <select class="q-jump-select" id="flt-school" aria-label="Filter by school">
-            <option value="all">All Schools</option>
-            ${allSchools.map(s => `<option value="${s}" ${randomFilters.school === s ? "selected" : ""}>${s}</option>`).join("")}
-          </select>
-          <select class="q-jump-select" id="flt-status" aria-label="Filter by status">
-            <option value="all" ${randomFilters.status === "all" ? "selected" : ""}>All Status</option>
-            <option value="unseen" ${randomFilters.status === "unseen" ? "selected" : ""}>Unseen</option>
-            <option value="missed" ${randomFilters.status === "missed" ? "selected" : ""}>Missed</option>
-            <option value="solved" ${randomFilters.status === "solved" ? "selected" : ""}>Solved</option>
-          </select>
-          <select class="q-jump-select" id="q-jump" aria-label="Choose question" style="flex:1;min-width:180px;">${optionsHtml || '<option value="">No matching questions</option>'}</select>
+        <div class="part-disclosure" id="practice-filters" ${practiceFiltersOpen ? "" : "inert"}>
+          <div>
+            <div class="random-filters">
+              <select class="q-jump-select" id="flt-school" aria-label="Filter by school">
+                <option value="all">All Schools</option>
+                ${allSchools.map(s => `<option value="${s}" ${randomFilters.school === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
+              <select class="q-jump-select" id="flt-status" aria-label="Filter by status">
+                <option value="all" ${randomFilters.status === "all" ? "selected" : ""}>All Status</option>
+                <option value="unseen" ${randomFilters.status === "unseen" ? "selected" : ""}>Unseen</option>
+                <option value="missed" ${randomFilters.status === "missed" ? "selected" : ""}>Missed</option>
+                <option value="solved" ${randomFilters.status === "solved" ? "selected" : ""}>Solved</option>
+              </select>
+              <select class="q-jump-select" id="q-jump" aria-label="Choose question" style="flex:1;min-width:180px;">${optionsHtml || '<option value="">No matching questions</option>'}</select>
+            </div>
+          </div>
         </div>
       `;
       wrap.appendChild(banner);
@@ -2989,7 +2993,7 @@
       toggle.onclick = () => {
         practiceFiltersOpen = !practiceFiltersOpen;
         toggle.setAttribute("aria-expanded", String(practiceFiltersOpen));
-        banner.querySelector("#practice-filters").hidden = !practiceFiltersOpen;
+        banner.querySelector("#practice-filters").inert = !practiceFiltersOpen;
       };
       const applyFilterChange = () => pickRandom(null);
 
