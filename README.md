@@ -62,9 +62,9 @@ You can also open `index.html` directly in a browser, or host the folder over HT
 
 Download it from the [latest release](https://github.com/henrymooooo/H2Mathle/releases/latest).
 
-`src-tauri/` wraps the same files in a [Tauri](https://tauri.app) app. The `Windows App` workflow builds `H2Mathle.exe`, which runs without installing, and `H2Mathle-setup.exe`, an installer. Run the workflow from the Actions tab to get both as a build artifact, or push a tag such as `v1.0.0` to publish them as a GitHub release.
+`src-tauri/` wraps the same files in a [Tauri](https://tauri.app) app. The `Windows App` workflow builds `H2Mathle-setup.exe`, an installer. Run the workflow from the Actions tab to get it as a build artifact, or push a tag such as `v1.0.0` to publish it as a GitHub release.
 
-The exes are not code-signed, so Windows SmartScreen warns on first launch (`More info`, then `Run anyway`). The Windows app keeps its progress separately from the website; move it across with the backup export on the Calendar tab. It sends no usage statistics, and new questions arrive only with a new build.
+The installer is not code-signed, so Windows SmartScreen warns on first launch (`More info`, then `Run anyway`). The Windows app keeps its progress separately from the website; move it across with the backup export on the Calendar tab. It sends no usage statistics, and new questions arrive only with a new build.
 
 To build locally, install Rust with the MSVC toolchain and the Visual Studio C++ build tools, then run `npx @tauri-apps/cli@2.13.1 build`.
 

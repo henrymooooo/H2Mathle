@@ -1,6 +1,6 @@
 name: Windows App
 
-# Run by hand from the Actions tab to get the exe as a build artifact,
+# Run by hand from the Actions tab to get the installer as a build artifact,
 # or push a version tag (v1.0.0) to publish it as a GitHub release.
 on:
   workflow_dispatch:
@@ -49,11 +49,10 @@ jobs:
           name: smoke-screenshot
           path: desktop-smoke.png
           if-no-files-found: ignore
-      - name: Collect the exe files
+      - name: Collect the installer
         shell: bash
         run: |
           mkdir out
-          cp src-tauri/target/release/H2Mathle.exe out/H2Mathle.exe
           cp src-tauri/target/release/bundle/nsis/*-setup.exe out/H2Mathle-setup.exe
       - uses: actions/upload-artifact@v4
         with:
