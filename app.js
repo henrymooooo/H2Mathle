@@ -706,8 +706,8 @@
   }
 
   function syncOpenDrawers() {
-    const sm = document.getElementById("scratchpad-modal");
-    if (sm && sm.classList.contains("open") && sm._syncScratchpad) sm._syncScratchpad();
+    const sm = document.getElementById("whiteboard-modal");
+    if (sm && sm.classList.contains("open") && sm._syncWhiteboard) sm._syncWhiteboard();
     const am = document.getElementById("ask-modal");
     if (am && am.classList.contains("open") && am._syncAsk) am._syncAsk();
   }
@@ -2539,7 +2539,7 @@
         <span class="part-top-right">
           <span class="part-actions">
             <button type="button" class="part-flag-btn ${isFlagged ? "flagged" : ""}" aria-pressed="${isFlagged ? "true" : "false"}" aria-label="Flag part ${part.label} for Study Log" title="Flag part ${part.label} for Study Log">${flagIconSvg(isFlagged)}</button>
-            <button type="button" class="part-pin-dot ${isPinned ? "pinned" : ""}" aria-pressed="${isPinned ? "true" : "false"}" aria-label="Pin part ${part.label} to scratchpad" title="Pin part ${part.label} to scratchpad"></button>
+            <button type="button" class="part-pin-dot ${isPinned ? "pinned" : ""}" aria-pressed="${isPinned ? "true" : "false"}" aria-label="Pin part ${part.label} to Whiteboard" title="Pin part ${part.label} to Whiteboard"></button>
           </span>
           <span>${statusText}</span>
         </span>
@@ -2558,7 +2558,7 @@
         const nowPinned = set.has(idx);
         pinBtn.classList.toggle("pinned", nowPinned);
         pinBtn.setAttribute("aria-pressed", nowPinned ? "true" : "false");
-        updateScratchpadCounter(qId);
+        updateWhiteboardCounter(qId);
         syncOpenDrawers();
       };
     }
@@ -3037,7 +3037,7 @@
 
     activeQuestionId = q.id;
     ensureQuestionTimer(q.id);
-    updateScratchpadCounter(q.id);
+    updateWhiteboardCounter(q.id);
     syncOpenDrawers();
     syncFeedbackContext();
     const totalMarks = q.parts.reduce((sum, p) => sum + (Number(p.marks) || 0), 0);
@@ -5272,7 +5272,7 @@
     const map = [
       ["btn-mf26", "mf26-modal"],
       ["btn-gc", "gc-modal"],
-      ["btn-scratchpad", "scratchpad-modal"],
+      ["btn-whiteboard", "whiteboard-modal"],
       ["btn-ask", "ask-modal"]
     ];
     let anyOpen = false;
@@ -5308,7 +5308,7 @@
     hideTool(document.getElementById("gc-modal"));
   }
 
-  // -------------------- 10b. SCRATCHPAD WHITEBOARD (VECTOR PAN & ZOOM) --------------------
+  // -------------------- 10b. WHITEBOARD (VECTOR PAN & ZOOM) --------------------
   const SCRATCH_STORAGE_KEY = "h2dailymath_scratch_v1";
   const MAX_SAVED_SCRATCH_DOCS = 20;
   function loadScratchCache() {
@@ -5367,12 +5367,12 @@
   const pinnedPartsByQuestion = {};
   const scratchState = { color: "#2c2925", width: 2.2, eraser: false, panMode: false, grid: true, activeKey: null };
 
-  function updateScratchpadCounter(qId) {
-    const btn = document.getElementById("btn-scratchpad");
+  function updateWhiteboardCounter(qId) {
+    const btn = document.getElementById("btn-whiteboard");
     if (!btn) return;
     const count = qId && pinnedPartsByQuestion[qId] ? pinnedPartsByQuestion[qId].size : 0;
     const labelSpan = btn.querySelector("span");
-    const label = count > 0 ? `Scratchpad [${count}]` : "Scratchpad";
+    const label = count > 0 ? `Whiteboard [${count}]` : "Whiteboard";
     if (labelSpan) labelSpan.textContent = label;
     else btn.textContent = label;
   }
@@ -5381,8 +5381,8 @@
     return activeQuestionId || "general";
   }
 
-  function openScratchpadModal() {
-    const modal = document.getElementById("scratchpad-modal");
+  function openWhiteboardModal() {
+    const modal = document.getElementById("whiteboard-modal");
     if (!modal) return;
     if (!modal.dataset.built) {
       modal.dataset.built = "1";
@@ -5393,10 +5393,10 @@
         { hex: "#388e64", label: "Green" }
       ];
       modal.innerHTML = `
-        <div class="mf26-drawer scratch-drawer" role="dialog" aria-label="Scratchpad Whiteboard">
+        <div class="mf26-drawer scratch-drawer" role="dialog" aria-label="Whiteboard">
           <div class="scratch-topbar">
             <div class="scratch-topbar-group">
-              <strong class="scratch-title">Scratchpad</strong>
+              <strong class="scratch-title">Whiteboard</strong>
               <small id="scratch-q-label" class="scratch-q-label"></small>
               <span class="scratch-sep"></span>
               ${colors.map((c, idx) => `<button type="button" class="scratch-swatch ${idx === 0 ? "active" : ""}" data-color="${c.hex}" style="background:${c.hex};" title="${c.label}"></button>`).join("")}
@@ -5580,7 +5580,7 @@
         redraw();
       };
 
-      modal._syncScratchpad = () => {
+      modal._syncWhiteboard = () => {
         const key = getActiveScratchKey();
         scratchState.activeKey = key;
         modal.querySelector("#scratch-q-label").textContent = key === "general" ? "" : `(${key})`;
@@ -5807,7 +5807,7 @@
         redraw();
         saveScratchCache();
       };
-      modal._undoScratchpad = performUndo;
+      modal._undoWhiteboard = performUndo;
       modal.querySelector("#scratch-undo").onclick = performUndo;
 
       zoomBtn.onclick = () => {
@@ -5836,8 +5836,8 @@
         if (typeof ResizeObserver === "undefined") setTimeout(resizeCanvas, 380);
       };
 
-      modal.querySelector("#scratch-close").onclick = closeScratchpadModal;
-      modal.onclick = (e) => { if (e.target === modal) closeScratchpadModal(); };
+      modal.querySelector("#scratch-close").onclick = closeWhiteboardModal;
+      modal.onclick = (e) => { if (e.target === modal) closeWhiteboardModal(); };
       if (typeof ResizeObserver !== "undefined") {
         const ro = new ResizeObserver(() => {
           if (modal.classList.contains("open")) resizeCanvas();
@@ -5855,15 +5855,15 @@
     }
 
     const wasOpen = showTool(modal);
-    if (!wasOpen) trackEvent({ type: "tool", tool: "scratchpad" });
-    if (modal._syncScratchpad) modal._syncScratchpad();
+    if (!wasOpen) trackEvent({ type: "tool", tool: "whiteboard" });
+    if (modal._syncWhiteboard) modal._syncWhiteboard();
     setTimeout(() => {
-      if (modal.classList.contains("open") && modal._syncScratchpad) modal._syncScratchpad();
+      if (modal.classList.contains("open") && modal._syncWhiteboard) modal._syncWhiteboard();
     }, 380);
   }
 
-  function closeScratchpadModal() {
-    hideTool(document.getElementById("scratchpad-modal"));
+  function closeWhiteboardModal() {
+    hideTool(document.getElementById("whiteboard-modal"));
   }
 
   // -------------------- 10c. ASK / GEMINI HANDOFF DRAWER --------------------
@@ -6224,7 +6224,7 @@
     }
     setPageTitle("Topic Mastery");
     activeQuestionId = null;
-    updateScratchpadCounter(null);
+    updateWhiteboardCounter(null);
     syncOpenDrawers();
     syncFeedbackContext();
     updateMetaBar();
@@ -6351,7 +6351,7 @@
     }
     setPageTitle("Visual labs");
     activeQuestionId = null;
-    updateScratchpadCounter(null);
+    updateWhiteboardCounter(null);
     syncOpenDrawers();
     syncFeedbackContext();
     updateMetaBar();
@@ -6470,7 +6470,7 @@
     });
     if (tab === "random" && practiceSubMode !== "labs" && practiceSubMode !== "mastery" && (!randomQuestion || !keepRandom)) pickRandom();
     else renderCurrent();
-    if (tab === "calendar" || tab === "mistakes") updateScratchpadCounter(null);
+    if (tab === "calendar" || tab === "mistakes") updateWhiteboardCounter(null);
   }
 
   function renderCurrent() {
@@ -6480,7 +6480,7 @@
         setPageTitle(TAB_LABELS[currentTab] || "Daily");
         syncUrlQuestion(null);
         activeQuestionId = null;
-        updateScratchpadCounter(null);
+        updateWhiteboardCounter(null);
         syncOpenDrawers();
         syncFeedbackContext();
         updateMetaBar();
@@ -6611,8 +6611,8 @@
     if (mf26Btn) mf26Btn.onclick = () => toggleTool("mf26-modal", openMF26Modal, closeMF26Modal);
     const gcBtn = document.getElementById("btn-gc");
     if (gcBtn) gcBtn.onclick = () => toggleTool("gc-modal", openGCModal, closeGCModal);
-    const scratchBtn = document.getElementById("btn-scratchpad");
-    if (scratchBtn) scratchBtn.onclick = () => toggleTool("scratchpad-modal", openScratchpadModal, closeScratchpadModal);
+    const scratchBtn = document.getElementById("btn-whiteboard");
+    if (scratchBtn) scratchBtn.onclick = () => toggleTool("whiteboard-modal", openWhiteboardModal, closeWhiteboardModal);
     const askBtn = document.getElementById("btn-ask");
     if (askBtn) askBtn.onclick = () => toggleTool("ask-modal", openAskModal, closeAskModal);
     const brandSub = document.querySelector(".brand-sub");
@@ -6734,15 +6734,15 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         const shortcut = document.activeElement.classList.contains("shortcut-focus");
-        closeSnapshotModal(); closeMF26Modal(); closeGCModal(); closeScratchpadModal(); closeAskModal();
+        closeSnapshotModal(); closeMF26Modal(); closeGCModal(); closeWhiteboardModal(); closeAskModal();
         if (shortcut) markShortcutFocus();
         return;
       }
       if (isEditableTarget(e.target)) return;
-      const scratchModal = document.getElementById("scratchpad-modal");
+      const scratchModal = document.getElementById("whiteboard-modal");
       if (scratchModal && scratchModal.classList.contains("open") && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        if (scratchModal._undoScratchpad) scratchModal._undoScratchpad();
+        if (scratchModal._undoWhiteboard) scratchModal._undoWhiteboard();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -6750,7 +6750,7 @@
       if (tabKeys[e.key]) { switchTab(tabKeys[e.key]); return; }
       if (e.key === "m" || e.key === "M") toggleTool("mf26-modal", openMF26Modal, closeMF26Modal);
       else if (e.key === "c" || e.key === "C") toggleTool("gc-modal", openGCModal, closeGCModal);
-      else if (e.key === "w" || e.key === "W") toggleTool("scratchpad-modal", openScratchpadModal, closeScratchpadModal);
+      else if (e.key === "w" || e.key === "W") toggleTool("whiteboard-modal", openWhiteboardModal, closeWhiteboardModal);
       else if (e.key === "a" || e.key === "A") toggleTool("ask-modal", openAskModal, closeAskModal);
       else return;
       markShortcutFocus();

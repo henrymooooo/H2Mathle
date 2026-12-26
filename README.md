@@ -26,7 +26,7 @@ A few extra study tools stay hidden until you open them:
 
 - MF27 (`M`): searchable formula reference drawer.
 - Calculator (`C`): built-in graphing calculator drawer with five tabs: Stats (Normal CDF, `invNorm`, Binomial, 1-sample Z-Test and T-Test, 1-Var stats, and `LinReg` with non-linear transforms), Calc (scientific tape with `nCr`, `nPr`, `!`, `Ans`, and `RAD`/`DEG`), Solve (2x2 to 4x4 simultaneous equations and degree 2 to 4 real or complex polynomial roots), Calculus (`fnInt` and `nDeriv`), and Graph (interactive `Y1`/`Y2` plotter with trace, Zeros, and Intersect).
-- Scratchpad (`W`): floating vector whiteboard with a whole-stroke eraser, pan (`Space+drag`, middle-click, or two-finger drag), zoom, grid toggle, `Ctrl+Z` undo, and part pinning.
+- Whiteboard (`W`): draw with vector strokes, erase whole strokes, pan (`Space+drag`, middle-click, or two-finger drag), zoom, toggle the grid, undo with `Ctrl+Z`, and pin question parts.
 - Ask (`A`): copies the current question, official solution, and any pinned parts along with your prompt to the clipboard and opens Gemini in a new tab.
 - Stopwatch: optional per-question timer in the question header.
 
@@ -34,7 +34,7 @@ A few extra study tools stay hidden until you open them:
 
 - `index.html`: app shell, Newsreader, Source Serif 4, and KaTeX links, and drawers.
 - `styles.css`: Exam Folio Prussian Navy styling, 20px graph-grid paper backdrop, responsive rail layout, math-field styling, and drawer styles.
-- `app.js`: WYSIWYG math field, offline grader, daily scheduler, Practice tracking, Study Log, Scratchpad, and Ask drawer.
+- `app.js`: WYSIWYG math field, offline grader, daily scheduler, Practice tracking, Study Log, Whiteboard, and Ask drawer.
 - `gc.js`: standalone built-in calculator engine and drawer (distributions, hypothesis tests, regression, linear and polynomial solvers, numerical calculus, and graph canvas).
 - `labs/*.js`: lazy-loaded visual lab modules (`shared.js`, `integration.js`, `vectors.js`, `complex.js`, `graphs.js`, `functions.js`, `stats.js`) for the Practice tab.
 - `questions.js`: question registry (`window.registerQuestions`).
@@ -54,7 +54,7 @@ A few extra study tools stay hidden until you open them:
 
 Open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (such as GitHub Pages, Cloudflare Pages, or Netlify) to enable Service Worker offline caching.
 
-On a phone, MF27, Calculator, Scratchpad and Ask open full screen. Tap the handle at the top to see the question above the tool. Tap again to return to full screen. You can also drag the handle or header to resize the tool, or swipe down to close it.
+On a phone, MF27, Calculator, Whiteboard and Ask open full screen. Tap the handle at the top to see the question above the tool. Tap again to return to full screen. You can also drag the handle or header to resize the tool, or swipe down to close it.
 
 The app follows your device's reduced motion setting. When it's on, drawers open without sliding, the calendar switches months in place, and the keypad and worked solutions expand or collapse immediately.
 
@@ -63,7 +63,7 @@ The app follows your device's reduced motion setting. When it's on, drawers open
 - `1` to `5`: switch tabs (`Pure`, `Statistics`, `Practice`, `Calendar`, `Study Log`)
 - `M`: toggle MF27 reference
 - `C`: toggle Calculator
-- `W`: toggle Scratchpad
+- `W`: toggle Whiteboard
 - `A`: toggle Ask drawer
 - `Esc`: close open drawer
 

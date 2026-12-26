@@ -4,7 +4,9 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const VALID_TABS = new Set(["pure", "stats", "random", "calendar", "mistakes"]);
-const VALID_TOOLS = new Set(["mf27", "gc", "scratchpad", "ask"]);
+// Keep historical counts and accept events from cached clients.
+const LEGACY_BOARD_KEY = "scratchpad";
+const VALID_TOOLS = new Set(["mf27", "gc", "whiteboard", LEGACY_BOARD_KEY, "ask"]);
 const VALID_EVENTS = new Set([
   "practice_mark_solved",
   "practice_unmark",
@@ -302,7 +304,7 @@ async function handleIngest(request, env) {
       if (typeof payload.tool !== "string" || !VALID_TOOLS.has(payload.tool)) {
         return jsonResponse({ error: "Invalid tool" }, 400, corsHeaders);
       }
-      stmts.push(incrementCounterStmt(env.DB, studyDay, "tool:" + payload.tool, 1));
+      stmts.push(incrementCounterStmt(env.DB, studyDay, "tool:" + (payload.tool === "whiteboard" ? LEGACY_BOARD_KEY : payload.tool), 1));
       break;
     }
 
@@ -733,7 +735,7 @@ async function handleAdminStats(request, env, url) {
       visitors: Number(r.visitors) || 0
     })),
     counters: (batchResults[13].results || []).map((r) => ({
-      metric: r.metric,
+      metric: r.metric === "tool:" + LEGACY_BOARD_KEY ? "tool:whiteboard" : r.metric,
       total: Number(r.total) || 0
     }))
   }, 200, noStoreHeaders);
@@ -875,7 +877,7 @@ function renderDashboardHtml() {
     '  const fmtDur = (sec) => { const s = Number(sec) || 0; if (s <= 0) return "—"; return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };',
     '  const fmtSGTTime = (unixSec) => { if (!(unixSec > 0)) return ""; const d = new Date((unixSec + 8 * 3600) * 1000); return String(d.getUTCHours()).padStart(2, "0") + ":" + String(d.getUTCMinutes()).padStart(2, "0") + " SGT"; };',
     '  const TAB_ITEMS = [["tab:pure","Pure","1"],["tab:stats","Statistics","2"],["tab:random","Practice","3"],["tab:calendar","Calendar","4"],["tab:mistakes","Study Log","5"]];',
-    '  const TOOL_ITEMS = [["tool:mf27","MF27 Reference","M"],["tool:gc","Calculator","C"],["tool:scratchpad","Scratchpad","W"],["tool:ask","Ask","A"]];',
+    '  const TOOL_ITEMS = [["tool:mf27","MF27 Reference","M"],["tool:gc","Calculator","C"],["tool:whiteboard","Whiteboard","W"],["tool:ask","Ask","A"]];',
     '  const GC_TAB_ITEMS = [["event:gc_tab_stats","Stats"],["event:gc_tab_calc","Calc"],["event:gc_tab_solve","Solve"],["event:gc_tab_calculus","Calculus"],["event:gc_tab_graph","Graph"]];',
     '  const ACTION_ITEMS = [["part:check_ok","Auto Check · Correct"],["part:check_bad","Auto Check · Incorrect"],["part:self_ok","Self-Grade · Got It"],["part:self_bad","Self-Grade · Missed"],["part:reveal","Reveal Solution"],["part:override_ok","Equivalent Override"],["event:practice_mark_solved","Practice · Mark Solved"],["event:practice_unmark","Practice · Unmark"],["event:part_flag","Part Flagged"],["event:focus_mode","Focus Mode"],["event:backup_export","Backup Export"],["event:backup_import","Backup Restore"],["feedback:sent","Feedback Sent"]];',
     '  function showLogin(msg = "") { appView.hidden = true; loginView.hidden = false; loginError.textContent = msg; tokenInput.focus(); }',

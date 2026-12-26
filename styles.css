@@ -1525,7 +1525,7 @@ body::before {
   max-width: 100%;
 }
 
-/* Integrated Split-Pane Tool Dock (MF26, Scratchpad, Ask) */
+/* Integrated Split-Pane Tool Dock (MF26, Whiteboard, Ask) */
 .mf26-drawer {
   width: 100%;
   height: 100%;
@@ -1706,7 +1706,7 @@ button.shortcut-focus:focus-visible { outline: none; }
   transform: scale(0.97);
 }
 
-/* Minimalist pin-to-scratchpad circle & hover-reveal part flag */
+/* Minimalist pin-to-whiteboard circle & hover-reveal part flag */
 .part-top-right {
   display: inline-flex;
   align-items: center;
@@ -1774,7 +1774,7 @@ button.shortcut-focus:focus-visible { outline: none; }
   border-color: var(--accent);
 }
 
-/* Integrated Scratchpad Whiteboard */
+/* Integrated Whiteboard */
 .scratch-topbar {
   flex-shrink: 0;
   display: flex;
