@@ -6783,7 +6783,8 @@
       let cardRO = null;
 
       function snapLastCardToGrid() {
-        if (mainEl.querySelector(".vl-root")) return;
+        // Snapping during a reflection transition moves the footer in 20px steps.
+        if (mainEl.querySelector(".vl-root, .notes-panel")) return;
         const cards = mainEl.querySelectorAll(".card");
         if (!cards.length) return;
         if (window.innerWidth <= 860) {
@@ -6819,6 +6820,7 @@
       function bindCardResizeObserver() {
         if (!window.ResizeObserver) return;
         if (cardRO) cardRO.disconnect();
+        if (mainEl.querySelector(".vl-root, .notes-panel")) return;
         cardRO = new ResizeObserver(scheduleGridSnap);
         const cards = mainEl.querySelectorAll(".card");
         const lastCard = cards[cards.length - 1];
