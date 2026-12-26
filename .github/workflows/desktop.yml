@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           # Opens WebView2 debugging for this exe on the throwaway build machine only.
-          $key = "HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments"
+          $key = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name "H2Mathle.exe" -Value "--remote-debugging-port=9333" -Force | Out-Null
           node scripts/smoke-desktop.mjs src-tauri/target/release/H2Mathle.exe
