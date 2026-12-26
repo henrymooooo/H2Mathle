@@ -6641,6 +6641,27 @@
     })));
   }
 
+  // The desktop window has no system title bar, so the page draws its own window buttons.
+  function setupTitlebar() {
+    const bar = document.createElement("div");
+    bar.className = "titlebar";
+    bar.setAttribute("data-tauri-drag-region", "");
+    const actions = [
+      ["minimize", "Minimize", "M0 5.5h10"],
+      ["toggleMaximize", "Maximize or restore", "M.5 .5h9v9h-9z"],
+      ["close", "Close", "M0 0l10 10M10 0L0 10"]
+    ];
+    bar.innerHTML = actions.map(([action, label, path]) =>
+      `<button type="button" data-window="${action}" aria-label="${label}" title="${label}"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="${path}"/></svg></button>`
+    ).join("");
+    bar.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (button) window.__TAURI__?.window.getCurrentWindow()[button.dataset.window]();
+    });
+    document.documentElement.classList.add("desktop-app");
+    document.body.appendChild(bar);
+  }
+
   function setupInstallButton() {
     const button = document.getElementById("btn-install");
     const separator = document.getElementById("install-sep");
@@ -6714,7 +6735,8 @@
     setInterval(updateCountdown, 1000);
     // The desktop app ships its files inside the exe, so it needs no service worker or install button.
     const isDesktopApp = location.hostname === "tauri.localhost";
-    if (!isDesktopApp) setupInstallButton();
+    if (isDesktopApp) setupTitlebar();
+    else setupInstallButton();
     if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !isDesktopApp) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }

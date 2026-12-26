@@ -59,7 +59,8 @@ body {
   min-height: 100vh;
   -webkit-tap-highlight-color: transparent;
 }
-body::before {
+body::before,
+.titlebar::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -3957,4 +3958,42 @@ button.shortcut-focus:focus-visible { outline: none; }
     .mf26-modal { transform: none; opacity: 0; transition: opacity 150ms ease, visibility 0s 150ms; }
     .mf26-modal.open { opacity: 1; }
   }
+}
+
+/* Desktop app: no system title bar or page scrollbar, so the window reads as one sheet. */
+.desktop-app { --titlebar: 32px; scrollbar-width: none; }
+.desktop-app body { padding-top: var(--titlebar); }
+.desktop-app .app-shell { padding-top: 4px; }
+.titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 10000;
+  height: var(--titlebar);
+  display: flex;
+  justify-content: flex-end;
+  background: var(--bg);
+  user-select: none;
+}
+.titlebar button {
+  position: relative;
+  width: 46px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  cursor: default;
+}
+.titlebar button:hover { background: var(--accent-soft); }
+.titlebar button[data-window="close"]:hover { background: #c42b1c; color: #fff; }
+.titlebar path { fill: none; stroke: currentColor; }
+.desktop-app .snap-modal { top: var(--titlebar); }
+@media (min-width: 981px) {
+  .desktop-app .folio-rail,
+  .desktop-app .tool-dock { top: calc(var(--titlebar) + 4px); }
+  .desktop-app .tool-dock { height: calc(100vh - var(--titlebar) - 24px); }
+}
+@media (max-width: 980px) {
+  .desktop-app .tool-dock { margin-top: var(--titlebar); max-height: calc(100dvh - var(--titlebar)); }
 }

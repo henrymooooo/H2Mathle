@@ -58,7 +58,14 @@ try {
         math: document.querySelectorAll("#main-content .katex").length,
         fonts: [...new Set([...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family))],
         external: performance.getEntriesByType("resource").map((e) => e.name).filter((n) => !n.startsWith(location.origin)),
-        installButtonHidden: document.getElementById("btn-install").hidden
+        installButtonHidden: document.getElementById("btn-install").hidden,
+        // Rejects if the window buttons lack permission to act.
+        windowControls: await (async () => {
+          const win = window.__TAURI__.window.getCurrentWindow();
+          await win.toggleMaximize();
+          await win.toggleMaximize();
+          return document.querySelectorAll(".titlebar button").length;
+        })()
       };
     })()`
   });
@@ -67,8 +74,12 @@ try {
 
   const shot = await send("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync("desktop-smoke.png", Buffer.from(shot.data, "base64"));
+  await send("Runtime.evaluate", { expression: 'setTimeout(() => document.querySelector(\'[data-window="close"]\').click(), 200)' });
   socket.close();
+  await sleep(3000);
+  if (app.exitCode === null) throw new Error("The close button did not close the app");
 
+  if (result.windowControls !== 3) throw new Error("The window buttons are missing");
   if (!result.math) throw new Error("No rendered math on the page");
   if (!result.fonts.some((name) => name.includes("KaTeX"))) throw new Error("KaTeX fonts did not load");
   if (result.external.length) throw new Error("The app requested files from the internet");

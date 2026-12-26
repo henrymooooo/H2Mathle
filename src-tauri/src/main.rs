@@ -10,6 +10,8 @@ fn main() {
                 .title("H2 Mathle")
                 .inner_size(1280.0, 840.0)
                 .min_inner_size(400.0, 560.0)
+                // The page draws its own window buttons (setupTitlebar in app.js).
+                .decorations(false)
                 // Let the page handle drag and drop itself.
                 .disable_drag_drop_handler()
                 // Outside links (Gemini, Buy me a coffee) open in the default browser.
