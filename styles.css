@@ -1949,7 +1949,7 @@ button.shortcut-focus:focus-visible { outline: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #note-entries-list .part-disclosure {
-    transition: grid-template-rows 250ms ease, opacity 200ms ease;
+    transition: grid-template-rows var(--tile-duration) var(--ease-out), opacity 0.24s ease;
   }
 }
 .note-entry-card {
