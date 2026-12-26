@@ -1,0 +1,62 @@
+name: Windows App
+
+# Run by hand from the Actions tab to get the exe as a build artifact,
+# or push a version tag (v1.0.0) to publish it as a GitHub release.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+    branches:
+      - main
+    paths:
+      - "src-tauri/**"
+      - "scripts/**"
+      - .github/workflows/desktop.yml
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Set the version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          node -e 'const fs=require("fs"),f="src-tauri/tauri.conf.json",c=JSON.parse(fs.readFileSync(f));c.version=process.env.GITHUB_REF_NAME.slice(1);fs.writeFileSync(f,JSON.stringify(c,null,2))'
+      - name: Build
+        run: npx --yes @tauri-apps/cli@2.13.1 build
+      - name: Check that the exe starts and renders offline files
+        run: node scripts/smoke-desktop.mjs src-tauri/target/release/H2Mathle.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screenshot
+          path: desktop-smoke.png
+          if-no-files-found: ignore
+      - name: Collect the exe files
+        shell: bash
+        run: |
+          mkdir out
+          cp src-tauri/target/release/H2Mathle.exe out/H2Mathle.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe out/H2Mathle-setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: H2Mathle-windows
+          path: out/*.exe
+          if-no-files-found: error
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/*.exe --title "H2 Mathle $GITHUB_REF_NAME" --generate-notes

@@ -12,7 +12,7 @@ Daily practice resets at 6:00 AM SGT and gives 1 Pure and 1 Statistics question 
 
 The Calendar tab tracks daily completion (`0/2`), streaks, and monthly history using `Done`, `Partially Complete`, and `Incomplete` states so finishing a question still counts even if you got parts wrong. You can also export and restore your progress as a `.json` file.
 
-For typing answers, the app uses a WYSIWYG math input styled with Computer Modern (`KaTeX_Main` and `KaTeX_Math`), an inline SVG radical while typing, and full KaTeX rendering once you click away or submit. It supports keyboard shortcuts (`sqrt`, `pi`, `pm`, `theta`, `arctan`, `^`, `/`) and a math keypad with inverse trig buttons (`sin⁻¹`, `cos⁻¹`, `tan⁻¹`). The built-in offline grader checks exact forms, 3 s.f. (and accurate 4+ s.f.), decimal places, complex numbers, lists, tuples, algebraic expressions (including inverse and reciprocal trig), and antiderivatives (`+ c`), with a MathML fallback when offline.
+For typing answers, the app uses a WYSIWYG math input styled with Computer Modern (`KaTeX_Main` and `KaTeX_Math`), an inline SVG radical while typing, and full KaTeX rendering once you click away or submit. It supports keyboard shortcuts (`sqrt`, `pi`, `pm`, `theta`, `arctan`, `^`, `/`) and a math keypad with inverse trig buttons (`sin⁻¹`, `cos⁻¹`, `tan⁻¹`). The built-in offline grader checks exact forms, 3 s.f. (and accurate 4+ s.f.), decimal places, complex numbers, lists, tuples, algebraic expressions (including inverse and reciprocal trig), and antiderivatives (`+ c`), with a MathML fallback if KaTeX fails to load.
 
 Use the flag beside a question part to save it to your Study Log. On a touchscreen, the flag is always visible. With a mouse or keyboard, hover over the pin or tab to the flag to reveal it. In the Study Log tab, an expandable Flagged Questions panel at the top lists your flagged questions with topic labels, sorting (`Date: Newest`, `Date: Oldest`, `Topic`, `School`), and quick unflagging. Opening a question from this panel starts Focus Mode, which greys out unflagged parts with their reference answers shown so the preamble and flagged parts stand out.
 
@@ -32,7 +32,9 @@ A few extra study tools stay hidden until you open them:
 
 ## Project structure
 
-- `index.html`: app shell, Newsreader, Source Serif 4, and KaTeX links, and drawers.
+- `index.html`: app shell and drawers.
+- `vendor/`: KaTeX 0.16.11 (MIT) and the Newsreader and Source Serif 4 fonts (OFL), with their licences.
+- `src-tauri/`, `scripts/build-desktop.mjs`: the Windows app and the script that collects the web files for it.
 - `styles.css`: Exam Folio Prussian Navy styling, 20px graph-grid paper backdrop, responsive rail layout, math-field styling, and drawer styles.
 - `app.js`: WYSIWYG math field, offline grader, daily scheduler, Practice tracking, Study Log, Whiteboard, and Ask drawer.
 - `gc.js`: standalone built-in calculator engine and drawer (distributions, hypothesis tests, regression, linear and polynomial solvers, numerical calculus, and graph canvas).
@@ -52,7 +54,17 @@ A few extra study tools stay hidden until you open them:
 
 ## Usage
 
-Open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (such as GitHub Pages, Cloudflare Pages, or Netlify) to enable Service Worker offline caching.
+To use H2 Mathle offline, open the live site once and click `Install app` at the bottom of the page (Chrome or Edge). On iPhone or iPad, use Safari's Share menu and choose `Add to Home Screen`.
+
+You can also open `index.html` directly in a browser, or host the folder over HTTP/HTTPS (such as GitHub Pages, Cloudflare Pages, or Netlify) to enable Service Worker offline caching. KaTeX and the fonts are included in `vendor/`, so none of this needs a CDN. One exception: copying a question as an image from a `file://` page still fetches the KaTeX fonts from jsDelivr.
+
+### Windows app
+
+`src-tauri/` wraps the same files in a [Tauri](https://tauri.app) app. The `Windows App` workflow builds `H2Mathle.exe`, which runs without installing, and `H2Mathle-setup.exe`, an installer. Run the workflow from the Actions tab to get both as a build artifact, or push a tag such as `v1.0.0` to publish them as a GitHub release.
+
+The exes are not code-signed, so Windows SmartScreen warns on first launch (`More info`, then `Run anyway`). The Windows app keeps its progress separately from the website; move it across with the backup export on the Calendar tab. It sends no usage statistics, and new questions arrive only with a new build.
+
+To build locally, install Rust with the MSVC toolchain and the Visual Studio C++ build tools, then run `npx @tauri-apps/cli@2.13.1 build`.
 
 On a phone, MF27, Calculator, Whiteboard and Ask open full screen. Tap the handle at the top to see the question above the tool. Tap again to return to full screen. You can also drag the handle or header to resize the tool, or swipe down to close it.
 

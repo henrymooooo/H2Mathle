@@ -24,12 +24,10 @@
   <meta name="twitter:title" content="H2 Mathle - Daily H2 Mathematics (9758) Practice" />
   <meta name="twitter:description" content="One Pure and one Statistics prelim question daily at 6:00 AM SGT, plus topic practice across 771 questions, a built-in graphing calculator, and offline answer checking." />
   <meta name="twitter:image" content="https://raw.githubusercontent.com/henrymooooo/H2Mathle/screenshots/screenshot.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;0,8..60,700;1,8..60,400&display=swap" crossorigin="anonymous" />
+  <link rel="stylesheet" href="vendor/fonts/fonts.css" />
   <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
-  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+  <script defer src="vendor/katex/katex.min.js"></script>
 </head>
 <body data-theme="pure">
   <div class="app-shell">
@@ -99,6 +97,8 @@
           <div class="colophon-bar">
             <span>H2 Mathle</span>
             <span class="colophon-sep">&middot;</span>
+            <button type="button" class="colophon-link" id="btn-install" hidden>Install app</button>
+            <span class="colophon-sep" id="install-sep" hidden>&middot;</span>
             <button type="button" class="colophon-link" id="btn-feedback" aria-expanded="false">Feedback</button>
             <span class="colophon-sep">&middot;</span>
             <button type="button" class="colophon-link" id="btn-privacy" aria-expanded="false">Privacy</button>
@@ -165,6 +165,11 @@
   <dialog class="folio-dialog" id="prompt-preview" aria-labelledby="preview-heading">
     <form method="dialog"><h2 id="preview-heading">Prompt preview</h2><button class="btn">Close</button></form>
     <pre tabindex="0"></pre>
+  </dialog>
+
+  <dialog class="folio-dialog" id="install-help" aria-labelledby="install-heading">
+    <form method="dialog"><h2 id="install-heading">Install H2 Mathle</h2><button class="btn">Close</button></form>
+    <p>In Safari, tap Share, then Add to Home Screen. H2 Mathle will open from its own icon, including when you are offline.</p>
   </dialog>
 
   <!-- Core bank initializer & manifest -->

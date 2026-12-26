@@ -200,10 +200,12 @@
   async function loadRawKatexCss() {
     if (rawKatexCache) return rawKatexCache;
     let href = KATEX_CSS_FALLBACK;
+    // Browsers block file:// pages from reading local font files, so use the CDN there.
+    const isFile = typeof location !== "undefined" && location.protocol === "file:";
     let cssText = "";
     try {
       for (const sheet of document.styleSheets) {
-        if (sheet.href && sheet.href.includes("katex")) {
+        if (!isFile && sheet.href && sheet.href.includes("katex")) {
           href = sheet.href;
           try {
             const rules = sheet.cssRules;

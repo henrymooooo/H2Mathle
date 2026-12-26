@@ -12,7 +12,8 @@
     return (
       location.protocol === "file:" ||
       location.hostname === "localhost" ||
-      location.hostname === "127.0.0.1"
+      location.hostname === "127.0.0.1" ||
+      location.hostname === "tauri.localhost"
     );
   }
 
@@ -6640,6 +6641,37 @@
     })));
   }
 
+  function setupInstallButton() {
+    const button = document.getElementById("btn-install");
+    const separator = document.getElementById("install-sep");
+    if (!button || !separator || !window.matchMedia) return;
+    if (window.matchMedia("(display-mode: standalone)").matches || navigator.standalone) return;
+    const show = (visible) => {
+      button.hidden = separator.hidden = !visible;
+    };
+    let installPrompt = null;
+    window.addEventListener("beforeinstallprompt", (event) => {
+      event.preventDefault();
+      installPrompt = event;
+      show(true);
+    });
+    window.addEventListener("appinstalled", () => show(false));
+    // Safari on iPhone and iPad has no install prompt, so explain the Share menu instead.
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    if (isIOS) show(true);
+    button.onclick = async () => {
+      if (!installPrompt) {
+        document.getElementById("install-help").showModal();
+        return;
+      }
+      const prompt = installPrompt;
+      installPrompt = null;
+      show(false);
+      await prompt.prompt();
+    };
+  }
+
   window.H2Grader = {
     preprocessExpr,
     evalComplex,
@@ -6680,7 +6712,10 @@
     consumeSyncHash();
     updateCountdown();
     setInterval(updateCountdown, 1000);
-    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    // The desktop app ships its files inside the exe, so it needs no service worker or install button.
+    const isDesktopApp = location.hostname === "tauri.localhost";
+    if (!isDesktopApp) setupInstallButton();
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http") && !isDesktopApp) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }
     if (navigator.storage && navigator.storage.persist) {

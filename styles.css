@@ -2506,6 +2506,7 @@ button.shortcut-focus:focus-visible { outline: none; }
 @supports not (text-box-trim: trim-end) {
   .colophon-bar > * { transform: translateY(1px); }
 }
+.colophon-link[hidden] { display: none !important; }
 .colophon-sep {
   opacity: 0.55;
 }
