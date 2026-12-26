@@ -3421,7 +3421,7 @@
     }
     const year = calendarYear;
     const month = calendarMonth;
-    const isCurrentMonth = year === todayYear && month === todayMonth;
+    if (monthDirection) selectedCalendarDay = null;
     const firstDow = new Date(Date.UTC(year, month, 1)).getUTCDay();
     const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     const monthName = new Date(Date.UTC(year, month, 1)).toLocaleString("en-US", {
@@ -3444,9 +3444,9 @@
       const sCal = rec?.stats
         ? getCalendarStatus(window.H2_QUESTIONS.find(q => q.id === rec.stats.questionId), rec.stats)
         : { cls: "incomplete", label: "Incomplete" };
-      const cls = ["cal-day", key === todayKey ? "today" : "", key === selectedCalendarDay ? "selected" : ""].join(" ");
+      const cls = key === todayKey ? "cal-day today" : "cal-day";
       gridHtml += `
-        <button type="button" class="${cls}" data-day="${key}" aria-label="${key}: Pure ${pCal.label}, Stats ${sCal.label}">
+        <button type="button" class="${cls}" data-day="${key}" aria-pressed="${key === selectedCalendarDay}" ${key === todayKey ? 'aria-current="date"' : ""} aria-label="${key}: Pure ${pCal.label}, Stats ${sCal.label}">
           <span>${day}</span>
           <div class="cal-dots">
             <span class="cal-dot ${pCal.cls}" title="Pure: ${pCal.label}"></span>
@@ -3463,28 +3463,34 @@
       grid.style.setProperty("--month-offset", monthDirection * 8 + "px");
       grid.innerHTML = gridHtml;
       main.querySelector(".cal-grid").replaceWith(grid);
-      const today = main.querySelector("#cal-today");
-      if (isCurrentMonth && document.activeElement === today) main.querySelector("#cal-prev").focus();
-      today.hidden = isCurrentMonth;
+      main.querySelector("#cal-detail").replaceChildren();
     } else main.innerHTML = `
       <div class="card animate-in">
         <div class="cal-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 aria-live="polite">${monthName}</h2>
+          <div class="cal-nav">
             <button class="btn" id="cal-prev" aria-label="Previous month">←</button>
+            <button class="btn" id="cal-today">Today</button>
             <button class="btn" id="cal-next" aria-label="Next month">→</button>
-            <h2 style="margin:0;">${monthName}</h2>
-            <button class="btn btn-ghost" id="cal-today" ${isCurrentMonth ? "hidden" : ""}>Today</button>
           </div>
-          <small style="color:var(--muted);">Left dot = Pure • Right dot = Stats</small>
+        </div>
+        <div class="cal-legend">
+          <span>Pure on the left · Stats on the right</span>
+          <span><i class="cal-dot done"></i>Done</span>
+          <span><i class="cal-dot partial"></i>Partial</span>
+          <span><i class="cal-dot incomplete"></i>Incomplete</span>
         </div>
         <div class="cal-grid">${gridHtml}</div>
-        <div id="cal-detail" style="margin-top:16px;"></div>
-        <div class="backup-bar">
-          <button class="btn" id="btn-export">⬇ Backup Progress (.json)</button>
-          <button class="btn" id="btn-import">⬆ Restore Backup</button>
-          <input type="file" id="import-file" accept=".json,application/json,text/plain" style="display:none;" />
-          <span id="backup-status" style="font-family:var(--sans);font-size:0.82rem;color:var(--muted);"></span>
-        </div>
+        <div id="cal-detail"></div>
+        <details class="cal-backup">
+          <summary>Backup and restore</summary>
+          <div class="backup-bar">
+            <button class="btn" id="btn-export">Back up progress (.json)</button>
+            <button class="btn" id="btn-import">Restore backup</button>
+            <input type="file" id="import-file" accept=".json,application/json,text/plain" hidden />
+          </div>
+        </details>
+        <span id="backup-status" role="status"></span>
         ${loadSyncMeta()?.token ? `
         <div id="owner-sync-bar" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-family:var(--sans);font-size:0.82rem;">
           <span id="owner-sync-status" style="color:var(--muted);"></span>
@@ -3507,17 +3513,22 @@
       renderCalendarView(1);
     };
     main.querySelector("#cal-today").onclick = () => {
-      calendarYear = todayYear;
-      calendarMonth = todayMonth;
-      renderCalendarView(todayYear < year || (todayYear === year && todayMonth < month) ? -1 : 1);
+      if (year !== todayYear || month !== todayMonth) {
+        calendarYear = todayYear;
+        calendarMonth = todayMonth;
+        renderCalendarView(todayYear < year || (todayYear === year && todayMonth < month) ? -1 : 1);
+      }
+      const today = main.querySelector(".cal-day.today");
+      today.click();
+      today.focus();
     };
 
     main.querySelectorAll(".cal-day[data-day]").forEach(el => {
       el.onclick = () => {
         selectedCalendarDay = el.dataset.day;
         renderCalendarDetail(selectedCalendarDay);
-        main.querySelectorAll(".cal-day").forEach(d => d.classList.remove("selected"));
-        el.classList.add("selected");
+        main.querySelector('.cal-day[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        el.setAttribute("aria-pressed", "true");
       };
     });
 
@@ -6324,7 +6335,7 @@
       card.querySelectorAll("[data-mastery-topic]").forEach(btn => {
         btn.onclick = () => {
           randomFilters.topic = btn.dataset.masteryTopic;
-          randomFilters.status = "all";
+          randomFilters.status = "unseen";
           practiceSubMode = "questions";
           pickRandom(null);
         };
