@@ -635,6 +635,7 @@
   let randomQuestion = null;
   let randomState = {};
   let randomFilters = { topic: "all", school: "all", status: "all" };
+  let practiceFiltersOpen = false;
   let practiceSubMode = "questions";
   let activeLabId = "int";
   let labsLoadPromise = null;
@@ -689,6 +690,8 @@
     return labsLoadPromise;
   }
   let mistakeTagFilter = "all";
+  let logQuery = "";
+  let logTopic = "";
   let studyLogMode = "mistakes";
   let flaggedSort = "date-desc";
   let flaggedPanelOpen = true;
@@ -2937,17 +2940,20 @@
           <span class="practice-banner-title"><strong>Practice</strong><span class="practice-scope-progress">${scopeLabel} &middot; ${solvedInScope} / ${scopedPool.length} solved</span></span>
           ${practiceSubSwitchHtml("questions")}
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <div class="practice-random">
           <button class="btn" id="rnd-match" title="Random question matching filters">Random (${filteredPool.length})</button>
           <button class="btn" id="rnd-pure">Random Pure</button>
           <button class="btn" id="rnd-stats">Random Stats</button>
         </div>
-        <div class="random-filters">
+        <div class="practice-topics">
           <select class="q-jump-select" id="flt-topic" aria-label="Filter by topic">
             <option value="all">All Topics</option>
             ${pureTopics.length ? `<optgroup label="Pure Mathematics">${pureTopics.map(renderTopicOpt).join("")}</optgroup>` : ""}
             ${statsTopics.length ? `<optgroup label="Probability &amp; Statistics">${statsTopics.map(renderTopicOpt).join("")}</optgroup>` : ""}
           </select>
+          <button type="button" class="btn" id="toggle-filters" aria-expanded="${practiceFiltersOpen}" aria-controls="practice-filters">Filters${randomFilters.status === "all" ? "" : " · " + randomFilters.status}</button>
+        </div>
+        <div class="random-filters" id="practice-filters" ${practiceFiltersOpen ? "" : "hidden"}>
           <select class="q-jump-select" id="flt-school" aria-label="Filter by school">
             <option value="all">All Schools</option>
             ${allSchools.map(s => `<option value="${s}" ${randomFilters.school === s ? "selected" : ""}>${s}</option>`).join("")}
@@ -2958,7 +2964,7 @@
             <option value="missed" ${randomFilters.status === "missed" ? "selected" : ""}>Missed</option>
             <option value="solved" ${randomFilters.status === "solved" ? "selected" : ""}>Solved</option>
           </select>
-          <select class="q-jump-select" id="q-jump" style="flex:1;min-width:180px;">${optionsHtml || '<option value="">No matching questions</option>'}</select>
+          <select class="q-jump-select" id="q-jump" aria-label="Choose question" style="flex:1;min-width:180px;">${optionsHtml || '<option value="">No matching questions</option>'}</select>
         </div>
       `;
       wrap.appendChild(banner);
@@ -2979,6 +2985,12 @@
       banner.querySelector("#rnd-pure").onclick = () => pickRandom("pure");
       banner.querySelector("#rnd-stats").onclick = () => pickRandom("stats");
 
+      const toggle = banner.querySelector("#toggle-filters");
+      toggle.onclick = () => {
+        practiceFiltersOpen = !practiceFiltersOpen;
+        toggle.setAttribute("aria-expanded", String(practiceFiltersOpen));
+        banner.querySelector("#practice-filters").hidden = !practiceFiltersOpen;
+      };
       const applyFilterChange = () => pickRandom(null);
 
       banner.querySelector("#flt-topic").onchange = (e) => { randomFilters.topic = e.target.value; applyFilterChange(); };
@@ -4537,13 +4549,11 @@
         ? noteQuestionItems
         : allNoteItems;
 
-    const tagCounts = {};
+    const tagCounts = Object.create(null);
     if (studyLogMode !== "notes") {
       for (const [_, __, list] of mistakeQuestionItems) {
-        for (const entry of list) {
-          for (const tag of (entry.tags || [])) {
-            tagCounts[tag] = (tagCounts[tag] || 0) + 1;
-          }
+        for (const tag of new Set(list.flatMap(entry => entry.tags))) {
+          tagCounts[tag] = (tagCounts[tag] || 0) + 1;
         }
       }
     }
@@ -4553,9 +4563,9 @@
       mistakeTagFilter = "all";
     }
 
-    const items = (studyLogMode === "notes" || mistakeTagFilter === "all")
-      ? modeBaseItems
-      : modeBaseItems.filter(([_, __, nonEmpty]) => nonEmpty.some(e => e.kind !== "note" && (e.tags || []).includes(mistakeTagFilter)));
+    const questions = new Map(window.H2_QUESTIONS.map(q => [q.id, q]));
+    const topics = [...new Set(allNoteItems.flatMap(([id]) => questions.get(id)?.topics || []))].sort();
+    if (!topics.includes(logTopic)) logTopic = "";
 
     const bookmarksPanelHtml = `
       <div class="flagged-panel bookmarks-panel">
@@ -4652,7 +4662,15 @@
         ${bookmarksPanelHtml}
         ${flaggedPanelHtml}
         ${modeTabsHtml}
+        ${modeBaseItems.length ? `<div class="log-search">
+          <input type="search" id="log-query" aria-label="Search study entries" placeholder="Search notes, questions or errors">
+          <select class="q-jump-select" id="log-topic" aria-label="Study Log topic">
+            <option value="">All topics</option>
+            ${topics.map(t => `<option>${escapeHtml(t)}</option>`).join("")}
+          </select>
+        </div>` : ""}
         ${tagFilterHtml}
+        <div id="log-results" role="status"></div>
         <div id="mistakes-list"></div>
       </div>
     `;
@@ -4758,7 +4776,36 @@
     });
 
     const list = main.querySelector("#mistakes-list");
-    if (!items.length) {
+    const search = main.querySelector("#log-query");
+    const topic = main.querySelector("#log-topic");
+    const rows = [];
+    function filterLog() {
+      logQuery = search.value;
+      logTopic = topic.value;
+      const terms = logQuery.trim().toLowerCase().split(/\s+/);
+      let count = 0;
+      for (const { div, q, entries } of rows) {
+        let visible = false;
+        for (const { sub, text, tags } of entries) {
+          sub.hidden = (logTopic && !q.topics.includes(logTopic))
+            || (mistakeTagFilter !== "all" && !tags.includes(mistakeTagFilter))
+            || !terms.every(term => text.includes(term));
+          if (!sub.hidden) visible = true;
+        }
+        div.hidden = !visible;
+        if (visible) count++;
+      }
+      const filtering = logQuery.trim() || logTopic || mistakeTagFilter !== "all";
+      const results = main.querySelector("#log-results");
+      results.textContent = filtering ? `${count} matching question${count === 1 ? "" : "s"}` : "";
+      if (!count) results.textContent = "No matching entries.";
+    }
+    if (search) {
+      search.value = logQuery;
+      topic.value = logTopic;
+      search.oninput = topic.onchange = filterLog;
+    }
+    if (!modeBaseItems.length) {
       const emptyMsg = studyLogMode === "notes"
         ? "No study notes yet. Switch any entry below a question to Note to save alternative methods or formulas."
         : "No written mistake notes yet. After attempting any Pure or Stats question, tag your errors or jot down what to remember.";
@@ -4766,8 +4813,8 @@
       return;
     }
 
-    items.forEach(([qId, nd, nonEmpty]) => {
-      const q = window.H2_QUESTIONS.find(x => x.id === qId);
+    modeBaseItems.forEach(([qId, nd, nonEmpty]) => {
+      const q = questions.get(qId);
       if (!q) return;
       const div = document.createElement("div");
       div.className = "mistake-entry";
@@ -4786,9 +4833,14 @@
       `;
 
       const subWrap = div.querySelector(".mistake-subentries");
+      const entries = [];
+      rows.push({ div, q, entries });
+      const source = [q.school, q.paper, q.qNum, ...q.topics, q.stem, ...q.parts.map(p => p.prompt)].join(" ");
       nonEmpty.forEach(entry => {
         const sub = document.createElement("div");
         sub.className = "mistake-subentry";
+        const tags = entry.kind === "note" ? [] : entry.tags;
+        entries.push({ sub, tags, text: [source, entry.text, entry.part, ...tags].join(" ").toLowerCase() });
 
         const renderReadMode = () => {
           const isNote = entry.kind === "note";
@@ -4928,6 +4980,7 @@
       div.querySelector("[data-revise]").onclick = () => openQuestionForPractice(q);
       list.appendChild(div);
     });
+    filterLog();
   }
 
   // -------------------- 10. NAVIGATION, MF27 & TIMER --------------------
@@ -6360,6 +6413,9 @@
       }
       host.innerHTML = "";
       const inst = def.mount(host);
+      const controls = host.querySelector(".controls-band");
+      const plot = host.querySelector(".stage-vec > section, .stage-2col > section");
+      if (plot && controls) plot.after(controls);
       requestAnimationFrame(() => {
         if (inst && typeof inst.onShow === "function") inst.onShow();
       });
