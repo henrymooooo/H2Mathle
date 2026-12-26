@@ -1557,6 +1557,18 @@ body::before {
   .mf26-modal.open ~ .mf26-modal.open {
     margin-top: 12px;
   }
+  .mf26-modal.open ~ #ask-modal.open {
+    flex-grow: 0.5;
+  }
+  @media (max-height: 930px) {
+    .mf26-modal.open ~ #ask-modal.open { flex-grow: 0.7; }
+  }
+  .mf26-modal.open ~ #ask-modal.open .mf26-drawer {
+    overflow-y: auto;
+  }
+  .mf26-modal.open ~ #ask-modal.open .ask-messages {
+    flex: 1 0 auto;
+  }
 }
 
 .sheet-handle { display: none; }
