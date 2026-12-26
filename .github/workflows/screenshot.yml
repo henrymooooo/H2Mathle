@@ -50,8 +50,14 @@ jobs:
             --wait-for-timeout=2000 \
             "http://127.0.0.1:4173/" \
             screenshot.png
+      - uses: actions/checkout@v4
+        with:
+          ref: screenshots
+          path: previews
       - name: Commit updated screenshot if changed
         run: |
+          mv screenshot.png previews/
+          cd previews
           if git diff --quiet screenshot.png; then
             echo "screenshot.png unchanged"
             exit 0
@@ -60,4 +66,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add screenshot.png
           git commit -m "Update screenshot.png"
-          git push
+          git push origin HEAD:screenshots

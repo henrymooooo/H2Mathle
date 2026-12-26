@@ -4,7 +4,7 @@ An offline-first daily practice web app for Singapore A-Level H2 Mathematics (97
 
 Live app: https://www.h2mathle.com
 
-![H2 Mathle screenshot](screenshot.png)
+![H2 Mathle screenshot](https://raw.githubusercontent.com/henrymooooo/H2Mathle/screenshots/screenshot.png)
 
 ## Features
 
