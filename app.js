@@ -3181,131 +3181,138 @@
         Promise.resolve(saveState()).then(ok => { ind.textContent = ok ? "Saved" : "Not saved"; });
       };
 
-      const renderNoteEntries = () => {
-        entriesList.innerHTML = "";
-        noteData.entries.forEach((entry, eIdx) => {
-          const isNote = entry.kind === "note";
-          const box = document.createElement("div");
-          box.className = "note-entry-card";
-          const showPartRow = q.parts.length > 1;
-          box.innerHTML = `
-            <div class="note-entry-top">
-              <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;">
-                <div class="note-kind-toggle" role="group" aria-label="Entry type">
-                  <button type="button" class="note-kind-pill ${!isNote ? "selected" : ""}" data-kind="mistake">Mistake</button>
-                  <button type="button" class="note-kind-pill ${isNote ? "selected-note" : ""}" data-kind="note">Note</button>
-                </div>
-                ${showPartRow ? `
-                  <div class="note-part-row">
-                    <span class="note-part-label">Part</span>
-                    <button type="button" class="note-part-pill ${!entry.part ? "selected" : ""}" data-part="">All</button>
-                    ${q.parts.map(p => `<button type="button" class="note-part-pill ${entry.part === p.label ? "selected" : ""}" data-part="${p.label}">${p.label}</button>`).join("")}
-                  </div>
-                ` : ""}
+      const renderNoteEntry = (entry, animate) => {
+        const isNote = entry.kind === "note";
+        const box = document.createElement("div");
+        box.className = "note-entry-card";
+        const showPartRow = q.parts.length > 1;
+        box.innerHTML = `
+          <div class="note-entry-top">
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:10px;">
+              <div class="note-kind-toggle" role="group" aria-label="Entry type">
+                <button type="button" class="note-kind-pill ${!isNote ? "selected" : ""}" data-kind="mistake">Mistake</button>
+                <button type="button" class="note-kind-pill ${isNote ? "selected-note" : ""}" data-kind="note">Note</button>
               </div>
-              ${noteData.entries.length > 1 ? `<button type="button" class="note-entry-remove" title="Remove entry">×</button>` : ""}
+              ${showPartRow ? `
+                <div class="note-part-row">
+                  <span class="note-part-label">Part</span>
+                  <button type="button" class="note-part-pill ${!entry.part ? "selected" : ""}" data-part="">All</button>
+                  ${q.parts.map(p => `<button type="button" class="note-part-pill ${entry.part === p.label ? "selected" : ""}" data-part="${p.label}">${p.label}</button>`).join("")}
+                </div>
+              ` : ""}
             </div>
-            <div class="error-tags" style="display:${isNote ? "none" : "flex"};">
-              ${ERROR_TAGS.map(tag => `<button type="button" class="err-chip ${entry.tags.includes(tag) ? "selected" : ""}" data-tag="${tag}">${tag}</button>`).join("")}
-            </div>
+            <button type="button" class="note-entry-remove" title="Remove entry" aria-label="Remove entry">×</button>
+          </div>
+          <div class="error-tags" style="display:${isNote ? "none" : "flex"};">
+            ${ERROR_TAGS.map(tag => `<button type="button" class="err-chip ${entry.tags.includes(tag) ? "selected" : ""}" data-tag="${tag}">${tag}</button>`).join("")}
+          </div>
             <textarea class="notes-textarea" placeholder="${isNote ? "Write a note, alternative method, or formula to remember (supports $LaTeX$)..." : "Write down why you made a mistake or what formula/trick to remember (supports $LaTeX$)..."}"></textarea>
-            <div class="note-math-preview" style="display:none;"></div>
-          `;
-          const ta = box.querySelector("textarea");
-          const tagsRow = box.querySelector(".error-tags");
-          const preview = box.querySelector(".note-math-preview");
-          const syncPreview = (val) => {
-            if (hasMathDelimiters(val)) {
-              preview.innerHTML = renderSafeUserMath(val);
-              preview.style.display = "block";
-            } else {
-              preview.innerHTML = "";
-              preview.style.display = "none";
-            }
-          };
-          ta.value = entry.text || "";
-          syncPreview(ta.value);
-
-          box.querySelectorAll(".note-kind-pill").forEach(btn => {
-            btn.onclick = () => {
-              entry.kind = btn.dataset.kind === "note" ? "note" : "mistake";
-              entry.updatedAt = new Date().toISOString();
-              const nowNote = entry.kind === "note";
-              box.querySelectorAll(".note-kind-pill").forEach(b => {
-                b.classList.toggle("selected", !nowNote && b.dataset.kind === "mistake");
-                b.classList.toggle("selected-note", nowNote && b.dataset.kind === "note");
-              });
-              tagsRow.style.display = nowNote ? "none" : "flex";
-              ta.placeholder = nowNote
-                ? "Write a note, alternative method, or formula to remember (supports $LaTeX$)..."
-                : "Write down why you made a mistake or what formula/trick to remember (supports $LaTeX$)...";
-              saveNoteData();
-            };
-          });
-
-          box.querySelectorAll(".note-part-pill").forEach(btn => {
-            btn.onclick = () => {
-              entry.part = btn.dataset.part || "";
-              entry.updatedAt = new Date().toISOString();
-              box.querySelectorAll(".note-part-pill").forEach(b => b.classList.toggle("selected", b === btn));
-              saveNoteData();
-            };
-          });
-
-          box.querySelectorAll(".err-chip").forEach(chip => {
-            chip.onclick = () => {
-              const t = chip.dataset.tag;
-              const idx = entry.tags.indexOf(t);
-              if (idx >= 0) entry.tags.splice(idx, 1);
-              else entry.tags.push(t);
-              entry.updatedAt = new Date().toISOString();
-              chip.classList.toggle("selected");
-              saveNoteData();
-            };
-          });
-
-          attachDollarAutoPair(ta, (val) => {
-            entry.text = val;
-            entry.updatedAt = new Date().toISOString();
-            syncPreview(entry.text);
-            saveNoteData();
-          });
-
-          ta.oninput = (e) => {
-            entry.text = e.target.value;
-            entry.updatedAt = new Date().toISOString();
-            syncPreview(entry.text);
-            saveNoteData();
-          };
-
-          const rmBtn = box.querySelector(".note-entry-remove");
-          if (rmBtn) {
-            rmBtn.onclick = () => {
-              (noteData.deletedEntries ??= {})[entry.id] = Date.now();
-              noteData.entries.splice(eIdx, 1);
-              saveNoteData();
-              renderNoteEntries();
-            };
+          <div class="note-math-preview" style="display:none;"></div>
+        `;
+        const ta = box.querySelector("textarea");
+        const tagsRow = box.querySelector(".error-tags");
+        const preview = box.querySelector(".note-math-preview");
+        const syncPreview = (val) => {
+          if (hasMathDelimiters(val)) {
+            preview.innerHTML = renderSafeUserMath(val);
+            preview.style.display = "block";
+          } else {
+            preview.innerHTML = "";
+            preview.style.display = "none";
           }
-          entriesList.appendChild(box);
+        };
+        ta.value = entry.text || "";
+        syncPreview(ta.value);
+
+        box.querySelectorAll(".note-kind-pill").forEach(btn => {
+          btn.onclick = () => {
+            entry.kind = btn.dataset.kind === "note" ? "note" : "mistake";
+            entry.updatedAt = new Date().toISOString();
+            const nowNote = entry.kind === "note";
+            box.querySelectorAll(".note-kind-pill").forEach(b => {
+              b.classList.toggle("selected", !nowNote && b.dataset.kind === "mistake");
+              b.classList.toggle("selected-note", nowNote && b.dataset.kind === "note");
+            });
+            tagsRow.style.display = nowNote ? "none" : "flex";
+            ta.placeholder = nowNote
+              ? "Write a note, alternative method, or formula to remember (supports $LaTeX$)..."
+              : "Write down why you made a mistake or what formula/trick to remember (supports $LaTeX$)...";
+            saveNoteData();
+          };
         });
+
+        box.querySelectorAll(".note-part-pill").forEach(btn => {
+          btn.onclick = () => {
+            entry.part = btn.dataset.part || "";
+            entry.updatedAt = new Date().toISOString();
+            box.querySelectorAll(".note-part-pill").forEach(b => b.classList.toggle("selected", b === btn));
+            saveNoteData();
+          };
+        });
+
+        box.querySelectorAll(".err-chip").forEach(chip => {
+          chip.onclick = () => {
+            const t = chip.dataset.tag;
+            const idx = entry.tags.indexOf(t);
+            if (idx >= 0) entry.tags.splice(idx, 1);
+            else entry.tags.push(t);
+            entry.updatedAt = new Date().toISOString();
+            chip.classList.toggle("selected");
+            saveNoteData();
+          };
+        });
+
+        attachDollarAutoPair(ta, (val) => {
+          entry.text = val;
+          entry.updatedAt = new Date().toISOString();
+          syncPreview(entry.text);
+          saveNoteData();
+        });
+
+        ta.oninput = (e) => {
+          entry.text = e.target.value;
+          entry.updatedAt = new Date().toISOString();
+          syncPreview(entry.text);
+          saveNoteData();
+        };
+
+        const panel = document.createElement("div");
+        panel.className = "part-disclosure";
+        panel.appendChild(document.createElement("div")).appendChild(box);
+        panel.inert = animate;
+        entriesList.appendChild(panel);
+        if (animate) {
+          panel.getBoundingClientRect();
+          panel.inert = false;
+        }
+
+        box.querySelector(".note-entry-remove").onclick = event => {
+          (noteData.deletedEntries ??= {})[entry.id] = Date.now();
+          noteData.entries.splice(noteData.entries.indexOf(entry), 1);
+          saveNoteData();
+          np.querySelector(`[data-add-entry="${entry.kind}"]`).focus({ preventScroll: true });
+          panel.inert = true;
+          if (!event.detail) panel.remove();
+          else Promise.allSettled(panel.getAnimations().map(a => a.finished)).then(() => panel.remove());
+        };
+        return ta;
       };
 
-      renderNoteEntries();
+      noteData.entries.forEach(entry => renderNoteEntry(entry, false));
       np.querySelector(".note-actions").onclick = event => {
         const kind = event.target.dataset.addEntry;
         if (!kind) return;
-        noteData.entries.push({
+        const entry = {
           id: String(Date.now()) + Math.random().toString(16).slice(2, 6),
           kind,
           part: "",
           tags: [],
           text: "",
           updatedAt: new Date().toISOString()
-        });
-        renderNoteEntries();
-        const textareas = entriesList.querySelectorAll("textarea");
-        if (textareas.length) textareas[textareas.length - 1].focus();
+        };
+        noteData.entries.push(entry);
+        const textarea = renderNoteEntry(entry, event.detail > 0);
+        textarea.focus();
       };
     } else {
       const masteryEl = document.createElement("div");
@@ -5079,7 +5086,7 @@
     modal.setAttribute("aria-hidden", "false");
     syncToolButtons();
     if (mobile) drawer.querySelector(".sheet-handle").focus({ preventScroll: true });
-    else if (window.matchMedia("(max-width: 1279px)").matches) drawer.querySelector('[id$="-close"]').focus({ preventScroll: true });
+    else drawer.querySelector('[id$="-close"]').focus({ preventScroll: true });
     return false;
   }
 

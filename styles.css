@@ -87,12 +87,6 @@ body::before {
   .app-shell.has-dock {
     width: 100%;
     padding: 20px 20px 80px 20px;
-    gap: 20px;
-  }
-}
-
-@media (min-width: 981px) and (max-width: 1279px) {
-  .app-shell.has-dock {
     grid-template-columns: 0px 1fr;
     gap: 0;
   }
@@ -1905,7 +1899,7 @@ summary:focus-visible {
   border: 1px solid var(--accent-border);
   background: rgba(255, 255, 255, 0.78);
 }
-.note-entry-card + .note-entry-card {
+#note-entries-list .part-disclosure + .part-disclosure .note-entry-card {
   margin-top: 10px;
 }
 .note-entry-top {
